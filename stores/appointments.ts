@@ -108,6 +108,19 @@ export const useAppointmentsStore = defineStore('appointments', () => {
   // Delays a batch of appointments by the given number of minutes.
   // Converts minutes to HH:MM:00 timespan format expected by the API.
   async function delayMany(idList: number[], minutes: number): Promise<boolean> {
+    // The modal's min/max attributes are decorative: its Confirm button lives
+    // in the dialog footer, outside any <form>, so native validation never
+    // runs. Everything below reached the API as a malformed TimeSpan —
+    // "-1:-30:00" and "24:00:00" threw server-side, and an emptied input
+    // produced "00:00:00", which the API accepted: the operator got
+    // "Delayed 3 appointment(s) by  min" (note the missing number) and
+    // believed three customers had been pushed back when none had.
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1439) {
+      toast.error('Delay must be a whole number of minutes between 1 and 1439.')
+      return false
+    }
+    if (idList.length === 0) return false
+
     const hours = String(Math.floor(minutes / 60)).padStart(2, '0')
     const mins = String(minutes % 60).padStart(2, '0')
     const timeSpan = `${hours}:${mins}:00`

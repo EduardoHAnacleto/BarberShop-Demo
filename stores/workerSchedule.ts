@@ -28,17 +28,47 @@ export const useWorkerScheduleStore = defineStore('workerSchedule', () => {
 
   // ── Actions ────────────────────────────────────────────────────────────────
 
+  // Monotonic request counter — the only parameterised fetch in the codebase,
+  // and therefore the only one where a late response can describe a different
+  // subject than the one on screen.
+  let requestSeq = 0
+
   // Loads the override rows for a worker, replacing the local list.
   async function fetchByWorker(workerId: number): Promise<void> {
+    const seq = ++requestSeq
     lastWorkerId.value = workerId
+    // Cleared up front so the table cannot keep showing the previous worker's
+    // hours while the new request is in flight. Combined with the page's dead
+    // skeleton condition, that was indistinguishable from fresh data — and
+    // pressing Save then wrote one barber's hours onto another's record.
+    overrides.value = []
     loading.value = true
     error.value = null
     try {
-      overrides.value = await api.workerSchedule.getByWorker(workerId)
+      const data = await api.workerSchedule.getByWorker(workerId)
+      if (seq !== requestSeq) return
+      overrides.value = data
     } catch (e: unknown) {
+      if (seq !== requestSeq) return
       error.value = (e as Error).message
     } finally {
-      loading.value = false
+      if (seq === requestSeq) loading.value = false
+    }
+  }
+
+  // Refetches without claiming the "currently selected worker" slot. Used by
+  // upsert/removeOverride, whose internal refetch would otherwise drag
+  // lastWorkerId back to the row just saved — after which every realtime push
+  // reloaded that worker over whatever the admin had since selected.
+  async function refetchSilently(workerId: number): Promise<void> {
+    const seq = ++requestSeq
+    try {
+      const data = await api.workerSchedule.getByWorker(workerId)
+      if (seq === requestSeq && lastWorkerId.value === workerId) {
+        overrides.value = data
+      }
+    } catch {
+      // The subsequent render keeps the last good data.
     }
   }
 
@@ -50,7 +80,7 @@ export const useWorkerScheduleStore = defineStore('workerSchedule', () => {
     try {
       await api.workerSchedule.upsert(workerId, dayOfWeek, body)
       toast.success('Worker schedule updated')
-      await fetchByWorker(workerId)
+      await refetchSilently(workerId)
       return true
     } catch (e: unknown) {
       const msg = (e as { response?: { data?: string } }).response?.data ?? 'Failed to update worker schedule'
@@ -64,7 +94,7 @@ export const useWorkerScheduleStore = defineStore('workerSchedule', () => {
     try {
       await api.workerSchedule.removeOverride(workerId, dayOfWeek)
       toast.success('Reverted to shop default')
-      await fetchByWorker(workerId)
+      await refetchSilently(workerId)
       return true
     } catch (e: unknown) {
       const msg = (e as { response?: { data?: string } }).response?.data ?? 'Failed to revert schedule'
@@ -83,7 +113,7 @@ export const useWorkerScheduleStore = defineStore('workerSchedule', () => {
   // been selected — there's nothing to refresh before then.
   function subscribeRealtime(): () => void {
     return signalr.onWorkerSchedulesChanged(() => {
-      if (lastWorkerId.value) fetchByWorker(lastWorkerId.value)
+      if (lastWorkerId.value !== null) fetchByWorker(lastWorkerId.value)
     })
   }
 

@@ -14,7 +14,7 @@ definePageMeta({ layout: 'admin', middleware: 'admin' })
 const usersStore = useUsersStore()
 const customersStore = useCustomersStore()
 const workersStore = useWorkersStore()
-const { items, loading } = storeToRefs(usersStore)
+const { items, loading, error } = storeToRefs(usersStore)
 
 // ── Filter ─────────────────────────────────────────────────────────────────
 
@@ -256,6 +256,15 @@ const emailSuggestions = computed<string[]>(() => {
 // Auto-fill the email when there is exactly one unique suggestion.
 // When two different emails are available the dropdown lets the user choose.
 watch(emailSuggestions, (suggestions) => {
+  // Creation only. openEdit() assigns email first and customerId/workerId
+  // after, so on the next flush this computed went from [] to [personalEmail]
+  // and overwrote the address the account actually signs in with — before the
+  // first render, so there was not even a flash to notice. Opening a user
+  // merely to untick "active" silently rebound their login to their personal
+  // address, and they were locked out with no explanation the backend could
+  // give them.
+  if (editing.value) return
+
   const [onlySuggestion] = suggestions
   if (suggestions.length === 1 && onlySuggestion !== undefined) form.email = onlySuggestion
 })
@@ -288,6 +297,13 @@ onMounted(() => {
 
 <template>
   <div class="p-6 space-y-6">
+
+    <!--
+      Load failure, surfaced instead of falling through to the empty state.
+      Without this an API outage read as "no records", which the operator has
+      no way to distinguish from a genuinely empty table.
+    -->
+    <UiErrorState :message="error" @retry="usersStore.fetchAll()" />
     <!-- Page header -->
     <div class="flex items-center justify-between">
       <h1 class="font-display text-2xl text-primary">Users</h1>

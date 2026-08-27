@@ -15,7 +15,7 @@ const workersStore = useWorkersStore()
 const customersStore = useCustomersStore()
 const servicesStore = useServicesStore()
 
-const { items, loading } = storeToRefs(appointmentsStore)
+const { items, loading, error } = storeToRefs(appointmentsStore)
 
 // ── Filter state ───────────────────────────────────────────────────────────
 
@@ -88,6 +88,23 @@ const sorted = computed(() => {
 
 // IDs of the currently selected rows.
 const selected = ref<number[]>([])
+
+// Selection is scoped to what is on screen. Without this the ids survived a
+// filter change while the action bar kept showing the old count: select all 12
+// of one barber's appointments, switch the filter to another barber, press
+// "Cancel all", and the confirmation dialog said "12 appointment(s)" — then
+// cancelled the twelve that were no longer visible. Twelve real customers,
+// no undo.
+watch([searchQuery, statusFilter, workerFilter, dateStart, dateEnd], () => {
+  selected.value = []
+})
+
+// Defence in depth for the actions themselves: even if a row leaves the
+// filtered set some other way, only what the operator can currently see is
+// ever acted upon.
+const selectedVisible = computed(() =>
+  selected.value.filter((id) => filtered.value.some((a) => a.id === id)),
+)
 
 // True when every filtered row is selected.
 const allSelected = computed(() =>
@@ -184,7 +201,7 @@ const delaying = ref(false)
 
 async function confirmDelay(): Promise<void> {
   delaying.value = true
-  const ok = await appointmentsStore.delayMany([...selected.value], delayMinutes.value)
+  const ok = await appointmentsStore.delayMany([...selectedVisible.value], delayMinutes.value)
   delaying.value = false
   if (ok) {
     showDelayModal.value = false
@@ -220,7 +237,7 @@ const cancelling = ref(false)
 
 async function confirmBatchCancel(): Promise<void> {
   cancelling.value = true
-  const ok = await appointmentsStore.cancelMany([...selected.value])
+  const ok = await appointmentsStore.cancelMany([...selectedVisible.value])
   cancelling.value = false
   if (ok) {
     showBatchCancelDialog.value = false
@@ -299,6 +316,13 @@ onMounted(() => {
 
 <template>
   <div class="p-6 space-y-6">
+
+    <!--
+      Load failure, surfaced instead of falling through to the empty state.
+      Without this an API outage read as "no records", which the operator has
+      no way to distinguish from a genuinely empty table.
+    -->
+    <UiErrorState :message="error" @retry="appointmentsStore.fetchAll()" />
     <!-- Page header -->
     <div class="flex items-center justify-between">
       <h1 class="font-display text-2xl text-primary">Appointments</h1>
@@ -349,8 +373,8 @@ onMounted(() => {
 
     <!-- Batch action bar (slides in when rows are selected) -->
     <Transition name="slide-up">
-      <div v-if="selected.length > 0" class="surface raised rounded-lg px-4 py-3 flex items-center gap-4">
-        <span class="text-sm text-secondary font-mono">{{ selected.length }} selected</span>
+      <div v-if="selectedVisible.length > 0" class="surface raised rounded-lg px-4 py-3 flex items-center gap-4">
+        <span class="text-sm text-secondary font-mono">{{ selectedVisible.length }} selected</span>
         <button class="btn-outline btn-sm" @click="showDelayModal = true">
           <SidebarIcon icon="clock" class="w-4 h-4" />
           Delay
@@ -373,7 +397,7 @@ onMounted(() => {
               <input
                 type="checkbox"
                 :checked="allSelected"
-                :indeterminate="selected.length > 0 && !allSelected"
+                :indeterminate="selectedVisible.length > 0 && !allSelected"
                 class="accent-gold-500 w-4 h-4 cursor-pointer"
                 @change="toggleAll"
               >
@@ -526,7 +550,7 @@ onMounted(() => {
     <UiModal v-model="showDelayModal" title="Delay appointments" size="sm">
       <div class="space-y-4">
         <p class="text-sm text-secondary">
-          Shift {{ selected.length }} selected appointment(s) forward by:
+          Shift {{ selectedVisible.length }} selected appointment(s) forward by:
         </p>
         <div class="form-group">
           <label class="label" for="delay-minutes">Minutes (5–480)</label>
@@ -567,7 +591,7 @@ onMounted(() => {
     <UiConfirmDialog
       v-model="showBatchCancelDialog"
       title="Cancel all selected"
-      :message="`This will cancel ${selected.length} appointment(s). This action cannot be undone.`"
+      :message="`This will cancel ${selectedVisible.length} appointment(s). This action cannot be undone.`"
       confirm-label="Cancel all"
       :dangerous="true"
       @confirm="confirmBatchCancel"

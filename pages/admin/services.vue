@@ -9,7 +9,7 @@ definePageMeta({ layout: 'admin', middleware: 'admin' })
 // ── Stores ─────────────────────────────────────────────────────────────────
 
 const servicesStore = useServicesStore()
-const { items, loading } = storeToRefs(servicesStore)
+const { items, loading, error } = storeToRefs(servicesStore)
 
 // ── Filter ─────────────────────────────────────────────────────────────────
 
@@ -147,6 +147,13 @@ onMounted(() => {
 
 <template>
   <div class="p-6 space-y-6">
+
+    <!--
+      Load failure, surfaced instead of falling through to the empty state.
+      Without this an API outage read as "no records", which the operator has
+      no way to distinguish from a genuinely empty table.
+    -->
+    <UiErrorState :message="error" @retry="servicesStore.fetchAll()" />
     <!-- Page header -->
     <div class="flex items-center justify-between">
       <h1 class="font-display text-2xl text-primary">Services</h1>

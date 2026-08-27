@@ -18,6 +18,16 @@ const PALETTE = [
   '#f87171',
 ]
 
+// Returns a stable colour for the nth slice: the curated palette first, then
+// evenly spaced hues so the sequence never repeats a colour.
+function colourFor(index: number): string {
+  const curated = PALETTE[index]
+  if (curated) return curated
+  const golden = 137.508 // degrees; spreads successive hues far apart
+  const hue = Math.round((index - PALETTE.length + 1) * golden) % 360
+  return `hsl(${hue}, 62%, 58%)`
+}
+
 const grouped = computed(() => groupByService(props.appointments))
 
 const chartData = computed(() => {
@@ -27,7 +37,11 @@ const chartData = computed(() => {
     datasets: [
       {
         data: entries.map(([, count]) => count),
-        backgroundColor: entries.map((_, i) => PALETTE[i % PALETTE.length]),
+        // Modulo wrap-around gave the 9th service the same colour as the
+        // first, making two slices indistinguishable in both the doughnut and
+        // the legend. Beyond the palette, hues are generated on the fly so
+        // every service stays visually distinct however long the catalogue gets.
+        backgroundColor: entries.map((_, i) => colourFor(i)),
         borderColor: 'rgba(0,0,0,0)',
         borderWidth: 0,
       },

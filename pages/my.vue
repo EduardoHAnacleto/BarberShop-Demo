@@ -62,6 +62,13 @@ const waitlist = ref<WaitlistEntry[]>([])
 const pageLoading = ref(true)
 const noProfile = ref(false)
 
+// Load failure. Without this the catch below only fired a toast, which fades
+// after six seconds: customer stayed null, noProfile stayed false, and none of
+// the template's three branches matched — so an authenticated user hitting a
+// transient network error was left staring at the page title and nothing else,
+// with no error and no way to retry.
+const loadError = ref<string | null>(null)
+
 // Percentage of the current reward cycle completed, for the progress bar.
 const loyaltyProgressPercent = computed(() => {
   if (!loyalty.value) return 0
@@ -330,6 +337,7 @@ async function leaveWaitlist(id: number): Promise<void> {
 // ── Data loading ──────────────────────────────────────────────────────────────
 
 async function loadData(): Promise<void> {
+  loadError.value = null
   if (!userId.value) { pageLoading.value = false; noProfile.value = true; return }
 
   try {
@@ -347,7 +355,7 @@ async function loadData(): Promise<void> {
     customer.value = cust
     appointments.value = appts
   } catch {
-    toast.error('Failed to load your profile. Please try again.')
+    loadError.value = 'We could not load your profile. Check your connection and try again.'
   } finally {
     pageLoading.value = false
   }
@@ -394,6 +402,10 @@ onMounted(loadData)
         <UiSkeleton height="h-32" />
         <UiSkeleton height="h-64" />
       </div>
+
+      <!-- Load failure — checked before the empty/no-profile states so a
+           network error is never presented as "you have no profile". -->
+      <UiErrorState v-else-if="loadError" :message="loadError" @retry="loadData" />
 
       <!-- No customer profile linked to this account. -->
       <div v-else-if="noProfile" class="card text-center py-12">

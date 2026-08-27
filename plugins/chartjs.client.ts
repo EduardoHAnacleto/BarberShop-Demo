@@ -8,17 +8,26 @@ import {
   LinearScale,
   BarElement,
   ArcElement,
+  PointElement,
+  LineElement,
+  Filler,
   Title,
   Tooltip,
   Legend,
 } from 'chart.js'
 
 export default defineNuxtPlugin(() => {
+  // PointElement/LineElement/Filler are registered even though no line chart
+  // exists yet: a missing primitive only fails at render time, in the browser,
+  // with "controller for type 'line' is not registered" — never at build time.
   ChartJS.register(
     CategoryScale,
     LinearScale,
     BarElement,
     ArcElement,
+    PointElement,
+    LineElement,
+    Filler,
     Title,
     Tooltip,
     Legend,

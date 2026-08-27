@@ -12,7 +12,7 @@ definePageMeta({ layout: 'admin', middleware: 'admin' })
 // ── Stores ─────────────────────────────────────────────────────────────────
 
 const scheduleStore = useScheduleStore()
-const { schedules, closures, loading } = storeToRefs(scheduleStore)
+const { schedules, closures, loading, error } = storeToRefs(scheduleStore)
 
 // ── Weekly schedule ────────────────────────────────────────────────────────
 
@@ -34,12 +34,31 @@ const draft = reactive<Record<number, BusinessSchedule>>({})
 // Per-row saving flag so we only spin the relevant Save button.
 const rowSaving = reactive<Record<number, boolean>>({})
 
-// Builds (or rebuilds) the draft state whenever schedules change.
-watchEffect(() => {
-  for (const s of schedules.value) {
-    draft[s.id] = { ...s }
-  }
-})
+// Rows the operator has touched since their last save. Edits to these survive
+// a refetch; everything else is re-seeded from the server.
+const dirtyRows = reactive(new Set<number>())
+
+function markDirty(id: number): void {
+  dirtyRows.add(id)
+}
+
+// Seeds the draft from the server data, preserving rows with unsaved edits.
+//
+// This used to be a watchEffect that overwrote every row unconditionally. Since
+// updateSchedule() refetches on success, saving Monday wiped an unsaved change
+// to Tuesday — silently, with a success toast and no visual cue, so the
+// operator left believing both had been stored. A ScheduleChanged push from
+// another admin did the same thing to every open edit.
+watch(
+  schedules,
+  (rows) => {
+    for (const s of rows) {
+      if (dirtyRows.has(s.id)) continue
+      draft[s.id] = { ...s }
+    }
+  },
+  { immediate: true, deep: true },
+)
 
 // Schedules sorted by dayOfWeek so the table renders Sun → Sat.
 const sortedSchedules = computed(() =>
@@ -165,6 +184,13 @@ onMounted(() => {
 
 <template>
   <div class="p-6 space-y-8">
+
+    <!--
+      Load failure, surfaced instead of falling through to the empty state.
+      Without this an API outage read as "no records", which the operator has
+      no way to distinguish from a genuinely empty table.
+    -->
+    <UiErrorState :message="error" @retry="scheduleStore.fetchSchedule()" />
     <!-- Page header -->
     <div>
       <h1 class="font-display text-2xl text-primary">Schedule</h1>
@@ -203,6 +229,7 @@ onMounted(() => {
                   type="checkbox"
                   class="accent-gold-500 w-4 h-4"
                   :aria-label="`Toggle ${DAY_LABELS[row.dayOfWeek]} open`"
+                  @change="markDirty(row.id)"
                 >
               </td>
               <td :class="{ 'opacity-50 pointer-events-none': !draft[row.id]?.isOpen }">
@@ -210,7 +237,7 @@ onMounted(() => {
                   :value="toInputTime(draft[row.id]?.openTime)"
                   class="input input-sm font-mono"
                   type="time"
-                  @input="(e) => draft[row.id]!.openTime = (e.target as HTMLInputElement).value"
+                  @input="(e) => { draft[row.id]!.openTime = (e.target as HTMLInputElement).value; markDirty(row.id) }"
                 >
               </td>
               <td :class="{ 'opacity-50 pointer-events-none': !draft[row.id]?.isOpen }">
@@ -218,7 +245,7 @@ onMounted(() => {
                   :value="toInputTime(draft[row.id]?.closeTime)"
                   class="input input-sm font-mono"
                   type="time"
-                  @input="(e) => draft[row.id]!.closeTime = (e.target as HTMLInputElement).value"
+                  @input="(e) => { draft[row.id]!.closeTime = (e.target as HTMLInputElement).value; markDirty(row.id) }"
                 >
               </td>
               <td :class="{ 'opacity-50 pointer-events-none': !draft[row.id]?.isOpen }">
@@ -226,7 +253,7 @@ onMounted(() => {
                   :value="toInputTime(draft[row.id]?.breakStart)"
                   class="input input-sm font-mono"
                   type="time"
-                  @input="(e) => draft[row.id]!.breakStart = (e.target as HTMLInputElement).value"
+                  @input="(e) => { draft[row.id]!.breakStart = (e.target as HTMLInputElement).value; markDirty(row.id) }"
                 >
               </td>
               <td :class="{ 'opacity-50 pointer-events-none': !draft[row.id]?.isOpen }">
@@ -234,7 +261,7 @@ onMounted(() => {
                   :value="toInputTime(draft[row.id]?.breakEnd)"
                   class="input input-sm font-mono"
                   type="time"
-                  @input="(e) => draft[row.id]!.breakEnd = (e.target as HTMLInputElement).value"
+                  @input="(e) => { draft[row.id]!.breakEnd = (e.target as HTMLInputElement).value; markDirty(row.id) }"
                 >
               </td>
               <td>
