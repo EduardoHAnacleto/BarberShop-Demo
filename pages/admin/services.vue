@@ -138,15 +138,10 @@ function truncate(text: string, max: number): string {
 
 // ── Lifecycle ───────────────────────────────────────────────────────────────
 
-let unsubscribe: (() => void) | null = null
+useRealtimePage(() => servicesStore.subscribeRealtime())
 
-onMounted(async () => {
-  await servicesStore.fetchAll()
-  unsubscribe = servicesStore.subscribeRealtime()
-})
-
-onUnmounted(() => {
-  unsubscribe?.()
+onMounted(() => {
+  void servicesStore.fetchAll()
 })
 </script>
 

@@ -146,6 +146,21 @@ export function useAuth() {
       // Local logout proceeds regardless.
     }
 
+    // Close every hub. These sockets authenticated with a token the server has
+    // just revoked (logout rotates the SecurityStamp), so leaving them open
+    // kept pushing events into a dead session — each one triggering a refetch
+    // that 401s, which the interceptor answers by clearing the cookie and
+    // redirecting again, in a slow loop.
+    //
+    // Deliberately not awaited: signing out must not wait on a WebSocket close
+    // handshake, and _hydrate() calls logout() from a synchronous path where an
+    // extra await would defer the redirect past the caller's next tick.
+    if (import.meta.client) {
+      void useSignalR().disconnectAll().catch(() => {
+        // Sockets already gone; local logout proceeds regardless.
+      })
+    }
+
     state.value = { token: null, email: null, role: null, userId: null }
     tokenCookie().value = null
     if (import.meta.client) {

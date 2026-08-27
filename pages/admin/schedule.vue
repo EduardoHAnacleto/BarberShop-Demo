@@ -156,14 +156,11 @@ function closureUntilLabel(c: WorkingHours): string {
 
 // ── Lifecycle ───────────────────────────────────────────────────────────────
 
-let unsubscribe: (() => void) | null = null
+useRealtimePage(() => scheduleStore.subscribeRealtime())
 
-onMounted(async () => {
-  await Promise.all([scheduleStore.fetchSchedule(), scheduleStore.fetchClosures()])
-  unsubscribe = scheduleStore.subscribeRealtime()
+onMounted(() => {
+  void Promise.all([scheduleStore.fetchSchedule(), scheduleStore.fetchClosures()])
 })
-
-onUnmounted(() => unsubscribe?.())
 </script>
 
 <template>

@@ -274,19 +274,14 @@ function pickEmail(email: string): void {
 
 // ── Lifecycle ───────────────────────────────────────────────────────────────
 
-let unsubscribe: (() => void) | null = null
+useRealtimePage(() => usersStore.subscribeRealtime())
 
-onMounted(async () => {
-  await Promise.all([
+onMounted(() => {
+  void Promise.all([
     usersStore.fetchAll(),
     customersStore.fetchAll(),
     workersStore.fetchAll(),
   ])
-  unsubscribe = usersStore.subscribeRealtime()
-})
-
-onUnmounted(() => {
-  unsubscribe?.()
 })
 </script>
 

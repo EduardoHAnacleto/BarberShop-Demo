@@ -111,7 +111,10 @@ async function loadAppointments(): Promise<void> {
   }
 }
 
-let unsubscribe: (() => void) | null = null
+// Live-update the schedule when the appointments hub pushes a change — a
+// client booking, rescheduling or cancelling a slot with this worker.
+// (The backend broadcasts AppointmentsChanged on every appointment mutation.)
+useRealtimePage(() => onAppointmentsChanged(loadAppointments))
 
 onMounted(async () => {
   if (!userId.value) { pageLoading.value = false; noProfile.value = true; return }
@@ -129,14 +132,7 @@ onMounted(async () => {
   } finally {
     pageLoading.value = false
   }
-
-  // Live-update the schedule when the appointments hub pushes a change — a
-  // client booking, rescheduling or cancelling a slot with this worker.
-  // (The backend broadcasts AppointmentsChanged on every appointment mutation.)
-  unsubscribe = onAppointmentsChanged(loadAppointments)
 })
-
-onUnmounted(() => unsubscribe?.())
 </script>
 
 <template>

@@ -48,14 +48,11 @@ async function confirmDelete(): Promise<void> {
   }
 }
 
-let unsubscribe: (() => void) | null = null
+useRealtimePage(() => reviewsStore.subscribeRealtime())
 
 onMounted(() => {
-  reviewsStore.fetchAll()
-  unsubscribe = reviewsStore.subscribeRealtime()
+  void reviewsStore.fetchAll()
 })
-
-onUnmounted(() => unsubscribe?.())
 </script>
 
 <template>

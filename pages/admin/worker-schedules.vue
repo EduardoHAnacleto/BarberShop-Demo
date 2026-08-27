@@ -142,17 +142,22 @@ async function revertRow(day: number): Promise<void> {
 
 // ── Lifecycle ───────────────────────────────────────────────────────────────
 
-let unsubscribe: (() => void) | null = null
+useRealtimePage(() => workerScheduleStore.subscribeRealtime())
+// The shop schedule is the fallback for every day without an override, so this
+// page has to react to it changing too. It previously only subscribed to the
+// override hub, leaving the "Shop default" rows stale after another admin
+// edited the business hours — and saving such a row then wrote the *old* hours
+// as a permanent override.
+useRealtimePage(() => scheduleStore.subscribeRealtime())
 
-onMounted(async () => {
-  await Promise.all([
-    workers.value.length === 0 ? workersStore.fetchAll() : Promise.resolve(),
-    shopSchedules.value.length === 0 ? scheduleStore.fetchSchedule() : Promise.resolve(),
+onMounted(() => {
+  // Always refetched rather than only-when-empty: a store populated by an
+  // earlier visit can be arbitrarily out of date by the time this page opens.
+  void Promise.all([
+    workersStore.fetchAll(),
+    scheduleStore.fetchSchedule(),
   ])
-  unsubscribe = workerScheduleStore.subscribeRealtime()
 })
-
-onUnmounted(() => unsubscribe?.())
 </script>
 
 <template>

@@ -199,18 +199,15 @@ async function handleJoinWaitlist(): Promise<void> {
 }
 
 // Live updates: when any appointment changes on the server, refresh the slots
-// for the day being viewed so two users cannot grab the same time. The SDK
-// already reconnects automatically; the subscription cleans itself up on
-// unmount via the returned unsubscribe. Deferred to onMounted (rather than
-// subscribing at top-level script scope) since it's a WebSocket connection —
-// meaningless, and unsupported by the SignalR client, during SSR.
-let unsubscribeSlots: (() => void) | null = null
-onMounted(() => {
-  unsubscribeSlots = onAppointmentsChanged(() => {
+// for the day being viewed so two users cannot grab the same time.
+// useRealtimePage is client-only, which is what makes this safe to call during
+// setup — a WebSocket is meaningless, and unsupported by the SignalR client,
+// during SSR.
+useRealtimePage(() =>
+  onAppointmentsChanged(() => {
     if (selectedDate.value) loadAvailability()
-  })
-})
-onUnmounted(() => unsubscribeSlots?.())
+  }),
+)
 
 // ── Booking submission ────────────────────────────────────────────────────────
 

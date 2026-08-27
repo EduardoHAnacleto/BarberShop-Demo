@@ -167,15 +167,10 @@ async function confirmDelete(): Promise<void> {
 
 // ── Lifecycle ───────────────────────────────────────────────────────────────
 
-let unsubscribe: (() => void) | null = null
+useRealtimePage(() => workersStore.subscribeRealtime())
 
-onMounted(async () => {
-  await Promise.all([workersStore.fetchAll(), servicesStore.fetchAll()])
-  unsubscribe = workersStore.subscribeRealtime()
-})
-
-onUnmounted(() => {
-  unsubscribe?.()
+onMounted(() => {
+  void Promise.all([workersStore.fetchAll(), servicesStore.fetchAll()])
 })
 </script>
 

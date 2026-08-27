@@ -157,15 +157,10 @@ function formatDob(iso: string | null | undefined): string {
 
 // ── Lifecycle ───────────────────────────────────────────────────────────────
 
-let unsubscribe: (() => void) | null = null
+useRealtimePage(() => customersStore.subscribeRealtime())
 
-onMounted(async () => {
-  await customersStore.fetchAll()
-  unsubscribe = customersStore.subscribeRealtime()
-})
-
-onUnmounted(() => {
-  unsubscribe?.()
+onMounted(() => {
+  void customersStore.fetchAll()
 })
 </script>
 

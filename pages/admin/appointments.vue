@@ -283,20 +283,17 @@ watch(() => form.serviceId, (newId) => {
 // ── Lifecycle ───────────────────────────────────────────────────────────────
 
 // Load all data in parallel on mount; subscribe to real-time updates.
-let unsubscribe: (() => void) | null = null
+// Subscribed during setup, before any await, so navigating away mid-load
+// cannot leave an unremovable listener behind. See useRealtimePage.
+useRealtimePage(() => appointmentsStore.subscribeRealtime())
 
-onMounted(async () => {
-  await Promise.all([
+onMounted(() => {
+  void Promise.all([
     appointmentsStore.fetchAll(),
     workersStore.fetchAll(),
     customersStore.fetchAll(),
     servicesStore.fetchAll(),
   ])
-  unsubscribe = appointmentsStore.subscribeRealtime()
-})
-
-onUnmounted(() => {
-  unsubscribe?.()
 })
 </script>
 

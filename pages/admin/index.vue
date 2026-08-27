@@ -109,43 +109,30 @@ function statusBadge(status: Appointment['status']): { cls: string; label: strin
 
 // ── Lifecycle ──────────────────────────────────────────────────────────────
 
-let unsubAppointments: (() => void) | null = null
-let unsubWorkers: (() => void) | null = null
-let unsubCustomers: (() => void) | null = null
-let unsubReports: (() => void) | null = null
-let unsubSchedule: (() => void) | null = null
+// Real-time KPI updates: when appointments/workers/customers change, the
+// stores fetchAll() automatically and the computeds refresh.
+useRealtimePage(() => appointmentsStore.subscribeRealtime())
+useRealtimePage(() => workersStore.subscribeRealtime())
+useRealtimePage(() => customersStore.subscribeRealtime())
 
-onMounted(async () => {
-  await Promise.all([
+// A completed/cancelled appointment changes revenue even when the appointment
+// list's composition doesn't otherwise need reloading, so this subscribes on
+// its own rather than piggybacking on a store.
+useRealtimePage(() => onAppointmentsChanged(refreshReports))
+
+// The Shop Open/Closed badge is derived from a one-off checkIsOpen() call, not
+// store state, so it goes stale the same way revenue did until another admin's
+// schedule/closure edit is reflected here too.
+useRealtimePage(() => onScheduleChanged(refreshOpenStatus))
+
+onMounted(() => {
+  void Promise.all([
     appointmentsStore.fetchAll(),
     workersStore.fetchAll(),
     customersStore.fetchAll(),
     refreshOpenStatus(),
+    refreshReports(),
   ])
-  // Real-time KPI updates: when appointments/workers/customers change,
-  // the stores fetchAll() automatically; computeds refresh.
-  unsubAppointments = appointmentsStore.subscribeRealtime()
-  unsubWorkers = workersStore.subscribeRealtime()
-  unsubCustomers = customersStore.subscribeRealtime()
-
-  await refreshReports()
-  // A completed/cancelled appointment changes revenue even when the
-  // appointment list's composition doesn't otherwise need reloading, so
-  // this subscribes on its own rather than piggybacking on a store.
-  unsubReports = onAppointmentsChanged(refreshReports)
-
-  // The Shop Open/Closed badge is derived from a one-off checkIsOpen() call,
-  // not store state, so it goes stale the same way revenue did until another
-  // admin's schedule/closure edit is reflected here too.
-  unsubSchedule = onScheduleChanged(refreshOpenStatus)
-})
-
-onUnmounted(() => {
-  unsubAppointments?.()
-  unsubWorkers?.()
-  unsubCustomers?.()
-  unsubReports?.()
-  unsubSchedule?.()
 })
 </script>
 
