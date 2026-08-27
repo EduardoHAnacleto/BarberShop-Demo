@@ -163,6 +163,9 @@ services:
       # Runtime overrides — name and SEO base URL can change without a rebuild.
       - NUXT_PUBLIC_SHOP_NAME=${SHOP_NAME:-BarberShop}
       - NUXT_PUBLIC_I18N_BASE_URL=${I18N_BASE_URL:-http://localhost}
+      # Error reporting. Empty disables Sentry; setting it takes effect on
+      # restart, no rebuild needed (it is runtimeConfig.public, not a build arg).
+      - NUXT_PUBLIC_SENTRY_DSN=${SENTRY_DSN:-}
     depends_on:
       api:
         condition: service_healthy

@@ -1,21 +1,35 @@
 // Sentry client-side configuration.
 // Loaded automatically by @sentry/nuxt/module on the browser bundle.
-// SENTRY_DSN must be set at build time (or via publicRuntimeConfig) to enable.
+//
+// The DSN comes from runtimeConfig.public.sentry.dsn (NUXT_PUBLIC_SENTRY_DSN),
+// NOT from import.meta.env. Vite only inlines env vars matching its envPrefix
+// (`VITE_` by default), so the previous `import.meta.env.SENTRY_DSN` compiled
+// to a literal `void 0` in the production bundle — Sentry was permanently
+// disabled and no environment variable could ever switch it back on.
+// The nested `sentry.dsn` shape is the one Sentry's own Nuxt docs prescribe.
 import * as Sentry from '@sentry/nuxt'
+import { useRuntimeConfig } from '#imports'
 
-Sentry.init({
-  // Reads from the environment variable injected at build time.
-  // An empty or missing DSN disables Sentry without throwing.
-  dsn: import.meta.env.SENTRY_DSN as string | undefined,
+const dsn = useRuntimeConfig().public.sentry?.dsn as string | undefined
 
-  // Capture 100% of transactions in development; reduce in production as needed.
-  tracesSampleRate: import.meta.env.DEV ? 1.0 : 0.2,
+if (dsn) {
+  Sentry.init({
+    dsn,
 
-  // Replay 10% of sessions; 100% on error sessions.
-  replaysSessionSampleRate: 0.1,
-  replaysOnErrorSampleRate: 1.0,
+    // Capture 100% of transactions in development; reduce in production as needed.
+    tracesSampleRate: import.meta.env.DEV ? 1.0 : 0.2,
 
-  integrations: [
-    Sentry.replayIntegration(),
-  ],
-})
+    // Replay 10% of sessions; 100% on error sessions.
+    replaysSessionSampleRate: 0.1,
+    replaysOnErrorSampleRate: 1.0,
+
+    integrations: [
+      Sentry.replayIntegration(),
+    ],
+  })
+}
+else if (import.meta.env.DEV) {
+  // Loud in development, silent in production: a missing DSN is a valid
+  // configuration (Sentry off), but it should never be a silent surprise.
+  console.warn('[sentry] NUXT_PUBLIC_SENTRY_DSN is empty — error reporting is disabled.')
+}

@@ -114,6 +114,15 @@ export default defineNuxtConfig({
       // Optional Google Maps Embed API key (NUXT_PUBLIC_GOOGLE_MAPS_API_KEY).
       // Without it, a no-key embed URL is used (suitable for development).
       googleMapsApiKey: '',
+      // Sentry DSN, resolved at Nitro startup from NUXT_PUBLIC_SENTRY_DSN
+      // (Nuxt maps the trailing _SENTRY_DSN onto this nested `sentry.dsn` key).
+      // It MUST live here rather than being read via import.meta.env: Vite only
+      // inlines env vars matching its envPrefix (`VITE_`), so a bare SENTRY_DSN
+      // compiled to `void 0` in the client bundle and silently disabled error
+      // reporting no matter how the environment was configured.
+      sentry: {
+        dsn: '',
+      },
     },
   },
 
