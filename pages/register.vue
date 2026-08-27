@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { MIN_PASSWORD_LENGTH } from '~/utils/validation'
 // Public client registration page.
 // Calls POST /api/auth/register (single endpoint), shows a success screen,
 // then redirects to the landing page after a brief confirmation delay.
@@ -32,14 +33,28 @@ const showPassword = ref(false)
 const registered = ref(false)
 
 // Redirect already-authenticated users straight to their portal.
+// Redirect already-authenticated users straight to their portal.
+// `!registered.value` matters: setToken() below hydrates auth state, which
+// fires this effect in the same tick and navigated away instantly — so the
+// confirmation panel, its checkmark and its "Redirecting..." copy were never
+// on screen for a single frame. All of that markup was dead code.
 watchEffect(() => {
-  if (isLoggedIn.value) navigateTo('/my')
+  if (isLoggedIn.value && !registered.value) navigateTo('/my')
 })
 
 // Validates the form before submission.
 const isValid = computed(
-  () => form.name.trim().length >= 2 && form.email.includes('@') && form.password.length >= 6,
+  () =>
+    form.name.trim().length >= 2
+    && form.email.includes('@')
+    && form.password.length >= MIN_PASSWORD_LENGTH,
 )
+
+// Pending post-registration redirect, cancelled on unmount.
+let redirectTimer: ReturnType<typeof setTimeout> | null = null
+onUnmounted(() => {
+  if (redirectTimer) clearTimeout(redirectTimer)
+})
 
 async function handleRegister(): Promise<void> {
   if (!isValid.value) return
@@ -61,7 +76,11 @@ async function handleRegister(): Promise<void> {
     registered.value = true
 
     // Redirect to My Account after 3 s so the user can read the confirmation.
-    setTimeout(() => navigateTo('/my'), 3000)
+    // Tracked so it can be cancelled: an uncancelled timer kept firing after
+    // the user navigated on their own, yanking them out of whatever page they
+    // had reached — most damagingly the booking wizard, whose state is held in
+    // refs and was lost entirely.
+    redirectTimer = setTimeout(() => navigateTo('/my'), 3000)
   } catch (err: unknown) {
     const raw = (err as { response?: { data?: unknown } }).response?.data
     const msg = typeof raw === 'string' ? raw : t('register.failed')

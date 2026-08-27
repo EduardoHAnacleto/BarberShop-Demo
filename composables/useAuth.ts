@@ -58,17 +58,40 @@ export function useAuth() {
 
   // ── Internal helpers ────────────────────────────────────────────────────
 
-  // Decodes the JWT, validates expiry, and populates auth state + cookie.
-  // Calls logout if the token is already expired to avoid stale state.
-  // When rememberMe=true, rewrites the cookie with a 30-day lifetime so the
-  // session survives browser restarts.
-  function _hydrate(token: string, rememberMe: boolean = false): void {
-    const decoded = jwtDecode<JwtPayload>(token)
+  // Clears auth state and the cookie without navigating anywhere. Used for
+  // tokens that are unusable on arrival, where there is no session to end and
+  // no reason to interrupt whatever page the visitor is on.
+  function _clearSession(): void {
+    state.value = { token: null, email: null, role: null, userId: null }
+    tokenCookie().value = null
+  }
 
-    if (decoded.exp * 1000 < Date.now()) {
-      // Token has expired — clean up rather than set stale state.
-      logout()
-      return
+  // Decodes the JWT, validates expiry, and populates auth state + cookie.
+  // Returns false (having cleared the session) when the token is unusable.
+  // When rememberMe=true, rewrites the cookie with a one-year lifetime so the
+  // session survives browser restarts.
+  function _hydrate(token: string, rememberMe: boolean = false): boolean {
+    let decoded: JwtPayload
+
+    try {
+      decoded = jwtDecode<JwtPayload>(token)
+    } catch {
+      // A malformed cookie value must not be able to take the app down.
+      // This runs in the *body* of the composable, which means it runs in the
+      // setup of PublicNavbar (on every public page) and of /login itself — so
+      // an unparseable bs_token threw a fatal error on every route the visitor
+      // could use to fix it, including the one that clears the cookie. The
+      // only escape was devtools.
+      _clearSession()
+      return false
+    }
+
+    // `exp` is typed as required but nothing validates the payload at runtime.
+    // A token without it produced `undefined * 1000 = NaN`, and `NaN < x` is
+    // false — so a token with no expiry was accepted as valid forever.
+    if (typeof decoded.exp !== 'number' || decoded.exp * 1000 < Date.now()) {
+      _clearSession()
+      return false
     }
 
     state.value = {
@@ -79,10 +102,16 @@ export function useAuth() {
     }
 
     tokenCookie(rememberMe ? REMEMBER_ME_MAX_AGE : undefined).value = token
+    return true
   }
 
   // Re-hydrate from an existing cookie when the client first loads and the
   // global state is still empty (e.g. after a page refresh).
+  //
+  // A stale cookie here is cleared in place rather than routed away from:
+  // this code path runs during the setup of any component that calls useAuth(),
+  // so navigating from it would eject a visitor reading the public home page
+  // to /login for no reason they could perceive.
   const existingToken = tokenCookie().value
   if (import.meta.client && existingToken && !state.value.token) {
     _hydrate(existingToken)
@@ -99,7 +128,13 @@ export function useAuth() {
   ): Promise<boolean> {
     try {
       const res: AuthResponse = await api.auth.login({ email, password, rememberMe })
-      _hydrate(res.token, rememberMe)
+      // A token the client cannot use is a failed sign-in, not a successful
+      // one: reporting success here would leave the user on a "signed in" UI
+      // with no session behind it.
+      if (!_hydrate(res.token, rememberMe)) {
+        toast.error('Sign-in failed: the server returned an unusable session token.')
+        return false
+      }
       toast.success('Signed in successfully')
       return true
     } catch (error: unknown) {
@@ -119,7 +154,10 @@ export function useAuth() {
   ): Promise<boolean> {
     try {
       const res: AuthResponse = await api.auth.google(idToken, rememberMe)
-      _hydrate(res.token, rememberMe)
+      if (!_hydrate(res.token, rememberMe)) {
+        toast.error('Sign-in failed: the server returned an unusable session token.')
+        return false
+      }
       toast.success('Signed in with Google')
       return true
     } catch (error: unknown) {

@@ -8,6 +8,7 @@ import { AppointmentStatus } from '~/types'
 import { isInDateRange, byScheduledTime } from '~/utils/appointmentFilters'
 import { toLocalIsoDate } from '~/utils/localDate'
 import type { DateFilter } from '~/utils/appointmentFilters'
+import { MIN_PASSWORD_LENGTH } from '~/utils/validation'
 
 definePageMeta({ layout: 'default', middleware: 'auth' })
 
@@ -28,8 +29,8 @@ const passwordForm = reactive({ current: '', next: '', confirm: '' })
 const changingPassword = ref(false)
 
 async function changePassword(): Promise<void> {
-  if (passwordForm.next.length < 8) {
-    toast.error('New password must be at least 8 characters')
+  if (passwordForm.next.length < MIN_PASSWORD_LENGTH) {
+    toast.error(`New password must be at least ${MIN_PASSWORD_LENGTH} characters`)
     return
   }
   if (passwordForm.next !== passwordForm.confirm) {

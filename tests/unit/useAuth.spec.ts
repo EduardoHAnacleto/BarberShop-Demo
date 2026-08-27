@@ -139,7 +139,7 @@ describe('useAuth — login()', () => {
 })
 
 describe('useAuth — _hydrate() (via login)', () => {
-  it('calls logout() when the token is already expired', async () => {
+  it('clears the session and reports failure when the token is already expired', async () => {
     const expiredToken = makeExpiredToken()
     mockApiLogin.mockResolvedValueOnce({
       token: expiredToken,
@@ -148,11 +148,50 @@ describe('useAuth — _hydrate() (via login)', () => {
     })
 
     const { login } = useAuth()
-    await login('e@e.com', 'pw')
+    const ok = await login('e@e.com', 'pw')
 
-    // logout() clears the cookie and navigates to /login.
+    // The session is cleared, but _hydrate deliberately does NOT navigate.
+    // It runs in the body of the composable, i.e. in the setup of every
+    // component that calls useAuth() — including PublicNavbar, which is on
+    // every public page. Redirecting from there ejected a visitor reading the
+    // home page to /login with no action of their own.
     expect(cookieStore['bs_token']).toBeFalsy()
-    expect(mockNavigateTo).toHaveBeenCalledWith('/login')
+    expect(mockNavigateTo).not.toHaveBeenCalled()
+
+    // An unusable token is a failed sign-in; the caller must not route the
+    // user into an authenticated area on the strength of it.
+    expect(ok).toBe(false)
+  })
+
+  it('reports failure rather than throwing when the token is not a JWT at all', async () => {
+    mockApiLogin.mockResolvedValueOnce({
+      token: 'not-a-jwt',
+      email: 'e@e.com',
+      userRole: 'Admin',
+    })
+
+    const { login } = useAuth()
+    // jwtDecode throws on malformed input. Uncaught, that fatal error hit the
+    // setup of every page that mounts PublicNavbar — including /login, leaving
+    // no reachable screen from which to clear the offending cookie.
+    await expect(login('e@e.com', 'pw')).resolves.toBe(false)
+    expect(cookieStore['bs_token']).toBeFalsy()
+  })
+
+  it('rejects a token with no exp claim instead of treating it as eternal', async () => {
+    // `undefined * 1000` is NaN and `NaN < Date.now()` is false, so the old
+    // expiry check silently accepted a token that never expires.
+    const header = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' }))
+    const payload = btoa(JSON.stringify({ sub: '1', email: 'e@e.com', role: 'Admin' }))
+    mockApiLogin.mockResolvedValueOnce({
+      token: `${header}.${payload}.sig`,
+      email: 'e@e.com',
+      userRole: 'Admin',
+    })
+
+    const { login } = useAuth()
+    await expect(login('e@e.com', 'pw')).resolves.toBe(false)
+    expect(cookieStore['bs_token']).toBeFalsy()
   })
 
   it('sets state.email and state.role when token is valid', async () => {

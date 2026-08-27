@@ -1,6 +1,8 @@
 <script setup lang="ts">
 // Login page. Handles email/password and Google Identity Services sign-in.
 // Automatically redirects already-authenticated users to the appropriate page.
+import { safeRedirect } from '~/utils/validation'
+
 definePageMeta({ layout: 'default' })
 
 const route = useRoute()
@@ -25,7 +27,7 @@ const rememberMe = ref(false)
 // Admins go to /admin; all other roles go to /my (client portal).
 watchEffect(() => {
   if (isLoggedIn.value) {
-    const redirect = (route.query.redirect as string) || (isAdmin.value ? '/admin' : '/my')
+    const redirect = safeRedirect(route.query.redirect, isAdmin.value ? '/admin' : '/my')
     navigateTo(redirect)
   }
 })
@@ -38,7 +40,7 @@ async function handleLogin(): Promise<void> {
   const success = await login(form.email, form.password, rememberMe.value)
   loading.value = false
   if (success) {
-    const redirect = (route.query.redirect as string) || (isAdmin.value ? '/admin' : '/my')
+    const redirect = safeRedirect(route.query.redirect, isAdmin.value ? '/admin' : '/my')
     await navigateTo(redirect)
   }
 }
@@ -75,7 +77,12 @@ function initGoogle(): void {
 
   // Renders the visible "Sign in with Google" button as a fallback for when
   // One Tap is suppressed (e.g. user already dismissed it, FedCM blocked).
-  window.google?.accounts.id.renderButton(document.getElementById('google-btn')!, {
+  // Guarded rather than asserted with `!`: this runs from a polling callback,
+  // so by the time it fires the element may be gone.
+  const buttonEl = document.getElementById('google-btn')
+  if (!buttonEl) return
+
+  window.google?.accounts.id.renderButton(buttonEl, {
     theme: 'filled_black',
     size: 'large',
     width: 300,
@@ -93,19 +100,35 @@ function initGoogle(): void {
 // Mount the Google button once the SDK is available. Retries every 200 ms
 // until window.google is defined (the script loads async). Skipped entirely
 // when no client ID is configured (typical for local development).
+let gsiPoll: ReturnType<typeof setInterval> | null = null
+let gsiTimeout: ReturnType<typeof setTimeout> | null = null
+
+function stopGsiPolling(): void {
+  if (gsiPoll) { clearInterval(gsiPoll); gsiPoll = null }
+  if (gsiTimeout) { clearTimeout(gsiTimeout); gsiTimeout = null }
+}
+
 onMounted(() => {
   if (!googleEnabled.value) return
 
-  const interval = setInterval(() => {
+  gsiPoll = setInterval(() => {
     if (window.google) {
-      clearInterval(interval)
+      stopGsiPolling()
       initGoogle()
     }
   }, 200)
 
   // Safety: stop polling after 10 seconds regardless.
-  setTimeout(() => clearInterval(interval), 10_000)
+  gsiTimeout = setTimeout(stopGsiPolling, 10_000)
 })
+
+// Neither timer used to be cleared on unmount. If the GSI script finished
+// loading after the user had already moved on to /register, initGoogle() ran
+// against a detached DOM — renderButton received null, and prompt() opened
+// Google's One Tap card on top of the signup form. With auto_select enabled, a
+// reflex tap there signed the user in and redirected them out of the
+// registration they were halfway through typing.
+onUnmounted(stopGsiPolling)
 </script>
 
 <template>

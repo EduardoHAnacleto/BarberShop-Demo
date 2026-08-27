@@ -106,7 +106,7 @@
     "newPassword": "New password",
     "confirmNewPassword": "Confirm new password",
     "mismatch": "Passwords do not match",
-    "tooShort": "New password must be at least 8 characters",
+    "tooShort": "New password must be at least {min} characters",
     "resetting": "Resetting…",
     "resetButton": "Reset password",
     "successToast": "Password reset. Please sign in with your new password.",

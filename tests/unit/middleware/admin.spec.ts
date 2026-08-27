@@ -39,20 +39,27 @@ beforeEach(() => {
 })
 
 describe('middleware/admin', () => {
-  it('redirects to /login when the user is not authenticated', () => {
+  it('redirects to /login preserving the intended destination', () => {
     mockIsLoggedIn = false
     mockIsAdmin = false
 
-    ;(adminMiddleware as () => unknown)()
+    ;(adminMiddleware as (to: { fullPath: string }) => unknown)({
+      fullPath: '/admin/worker-schedules',
+    })
 
-    expect(mockNavigateTo).toHaveBeenCalledWith('/login')
+    // middleware/auth.ts already carried ?redirect=; this one dropped it, so an
+    // admin following a link to a specific screen landed on the dashboard after
+    // signing in, with no trace of where they had been going.
+    expect(mockNavigateTo).toHaveBeenCalledWith(
+      '/login?redirect=%2Fadmin%2Fworker-schedules',
+    )
   })
 
   it('redirects to / when the user is logged in but does not have the Admin role', () => {
     mockIsLoggedIn = true
     mockIsAdmin = false
 
-    ;(adminMiddleware as () => unknown)()
+    ;(adminMiddleware as (to: { fullPath: string }) => unknown)({ fullPath: '/admin' })
 
     expect(mockNavigateTo).toHaveBeenCalledWith('/')
   })
@@ -61,7 +68,7 @@ describe('middleware/admin', () => {
     mockIsLoggedIn = true
     mockIsAdmin = true
 
-    ;(adminMiddleware as () => unknown)()
+    ;(adminMiddleware as (to: { fullPath: string }) => unknown)({ fullPath: '/admin' })
 
     expect(mockNavigateTo).not.toHaveBeenCalled()
   })

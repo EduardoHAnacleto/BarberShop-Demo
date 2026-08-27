@@ -5,6 +5,7 @@
 import dayjs from 'dayjs'
 import { UserRole } from '~/types'
 import type { User, UserRequest } from '~/types'
+import { MIN_PASSWORD_LENGTH } from '~/utils/validation'
 
 definePageMeta({ layout: 'admin', middleware: 'admin' })
 
@@ -92,7 +93,7 @@ const saving = ref(false)
 // Validation: email required; password required + min 8 chars only when creating.
 const formValid = computed(() => {
   if (!form.email.trim()) return false
-  if (!editing.value && form.password.length < 8) return false
+  if (!editing.value && form.password.length < MIN_PASSWORD_LENGTH) return false
   return true
 })
 
@@ -491,8 +492,8 @@ onMounted(() => {
             autocomplete="new-password"
             required
           >
-          <p v-if="form.password.length > 0 && form.password.length < 8" class="text-xs text-red-400 mt-1">
-            Password must be at least 8 characters
+          <p v-if="form.password.length > 0 && form.password.length < MIN_PASSWORD_LENGTH" class="text-xs text-red-400 mt-1">
+            Password must be at least {{ MIN_PASSWORD_LENGTH }} characters
           </p>
         </div>
 

@@ -106,7 +106,7 @@
     "newPassword": "Nova senha",
     "confirmNewPassword": "Confirmar nova senha",
     "mismatch": "As senhas não coincidem",
-    "tooShort": "A nova senha deve ter pelo menos 8 caracteres",
+    "tooShort": "A nova senha deve ter pelo menos {min} caracteres",
     "resetting": "Redefinindo…",
     "resetButton": "Redefinir senha",
     "successToast": "Senha redefinida. Faça login com sua nova senha.",
