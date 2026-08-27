@@ -139,14 +139,23 @@ export interface UserRequest {
   customerId?: number
   workerId?: number
   email: string
+  /**
+   * The plain-text password, despite the name — this field is sent on the way
+   * *in* and hashed server-side. Named after the column rather than the
+   * payload, which invites a future reader to assume it is already hashed and
+   * skip the strength check, or to log it as if it were harmless.
+   */
   passwordHash: string
   userRole: UserRole
   isActive: boolean
 }
 
 // Opening hours for a single day of the week.
-// All time fields are HH:mm strings (24-hour). Break fields are optional —
-// not every day has a break period.
+// All time fields arrive as "HH:mm:ss" (24-hour), not "HH:mm": the API models
+// them as TimeSpan, which System.Text.Json serialises with seconds. The admin
+// pages convert with toInputTime/toApiTime, so the seconds are real and any new
+// consumer comparing against a bare "HH:mm" literal will silently never match.
+// Break fields are optional — not every day has a break period.
 export interface BusinessSchedule {
   id: number
   /** 0 = Sunday … 6 = Saturday, matching JavaScript's Date.getDay(). */
@@ -290,7 +299,12 @@ export interface WaitlistRequest {
 // ─── Auth ─────────────────────────────────────────────────────────────────────
 
 // Credentials sent to POST /api/auth/login.
-// rememberMe asks the API to issue a long-lived (30-day) JWT.
+// rememberMe selects the session length: 12 hours when false, 30 days when
+// true, on both the token's exp and the cookie's max-age.
+//
+// This comment was previously accurate about the intent and wrong about the
+// behaviour — the API accepted the flag and ignored it, issuing a 365-day
+// token either way. The backend now honours it (see TokenService).
 export interface LoginRequest {
   email: string
   password: string
@@ -308,6 +322,12 @@ export interface GoogleLoginRequest {
 export interface AuthResponse {
   token: string
   email: string
+  /**
+   * Role *name* ("Admin" / "User" / "Client") — a string here, while
+   * User.userRole above is the numeric enum. Not an oversight: the JWT's role
+   * claim is also written as a name, and useAuth compares against that, so the
+   * two must agree. Changing either side alone breaks authorisation silently.
+   */
   userRole: string
 }
 
