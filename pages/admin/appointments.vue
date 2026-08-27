@@ -57,33 +57,24 @@ const filtered = computed(() => {
   })
 })
 
-// ── Sort state ─────────────────────────────────────────────────────────────
-
+// ── Sort ──────────────────────────────────────────────────────────────────
+// No pageSize here, unlike the other admin tables: batch selection acts on
+// what is on screen, so hiding rows behind "Load more" would let the selection
+// count and the visible rows disagree.
 type ApptSortKey = 'customer' | 'worker' | 'service' | 'scheduled' | 'status'
 
-const sortKey = ref<ApptSortKey>('scheduled')
-const sortDir = ref<'asc' | 'desc'>('asc')
-
-function toggleSort(key: ApptSortKey): void {
-  if (sortKey.value === key) sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc'
-  else { sortKey.value = key; sortDir.value = 'asc' }
-}
-
-// Sorted view applied on top of the filtered result.
-const sorted = computed(() => {
-  const d = sortDir.value === 'asc' ? 1 : -1
-  return [...filtered.value].sort((a, b) => {
-    switch (sortKey.value) {
-      case 'customer':  return d * a.customerName.localeCompare(b.customerName)
-      case 'worker':    return d * a.workerName.localeCompare(b.workerName)
-      case 'service':   return d * a.serviceName.localeCompare(b.serviceName)
-      case 'scheduled': return d * (new Date(a.scheduledFor).getTime() - new Date(b.scheduledFor).getTime())
-      case 'status':    return d * (a.status - b.status)
-      default:          return 0
-    }
+const { sortKey, sortDir, toggleSort, sorted } =
+  useSortableList<Appointment, ApptSortKey>(filtered, {
+    defaultKey: 'scheduled',
+    comparators: {
+      customer: (a, b, d) => d * a.customerName.localeCompare(b.customerName),
+      worker: (a, b, d) => d * a.workerName.localeCompare(b.workerName),
+      service: (a, b, d) => d * a.serviceName.localeCompare(b.serviceName),
+      scheduled: (a, b, d) =>
+        d * (new Date(a.scheduledFor).getTime() - new Date(b.scheduledFor).getTime()),
+      status: (a, b, d) => d * (a.status - b.status),
+    },
   })
-})
-
 // ── Batch selection ─────────────────────────────────────────────────────────
 
 // IDs of the currently selected rows.

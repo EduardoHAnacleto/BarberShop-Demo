@@ -25,40 +25,20 @@ const filtered = computed(() => {
   )
 })
 
-// ── Sort state ─────────────────────────────────────────────────────────────
+// ── Sort + pagination ──────────────────────────────────────────────────────
 
 type ServiceSortKey = 'name' | 'duration' | 'price'
 
-const sortKey = ref<ServiceSortKey>('name')
-const sortDir = ref<'asc' | 'desc'>('asc')
-
-function toggleSort(key: ServiceSortKey): void {
-  if (sortKey.value === key) sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc'
-  else { sortKey.value = key; sortDir.value = 'asc' }
-}
-
-const sorted = computed(() => {
-  const d = sortDir.value === 'asc' ? 1 : -1
-  return [...filtered.value].sort((a, b) => {
-    switch (sortKey.value) {
-      case 'name':     return d * a.name.localeCompare(b.name)
-      case 'duration': return d * (a.duration - b.duration)
-      case 'price':    return d * (a.price - b.price)
-      default:         return 0
-    }
+const { sortKey, sortDir, toggleSort, sorted, paginated, loadMore } =
+  useSortableList<Service, ServiceSortKey>(filtered, {
+    defaultKey: 'name',
+    pageSize: 20,
+    comparators: {
+      name: (a, b, d) => d * a.name.localeCompare(b.name),
+      duration: (a, b, d) => d * (a.duration - b.duration),
+      price: (a, b, d) => d * (a.price - b.price),
+    },
   })
-})
-
-// ── Pagination ─────────────────────────────────────────────────────────────
-
-const pageSize = ref(20)
-
-// Reset to first page whenever filter or sort changes.
-watch([searchQuery, sortKey, sortDir], () => { pageSize.value = 20 })
-
-const paginated = computed(() => sorted.value.slice(0, pageSize.value))
-
-function loadMore(): void { pageSize.value += 20 }
 
 // ── Create / Edit modal ────────────────────────────────────────────────────
 

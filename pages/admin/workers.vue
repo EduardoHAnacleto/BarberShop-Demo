@@ -29,41 +29,21 @@ const filtered = computed(() => {
   )
 })
 
-// ── Sort state ─────────────────────────────────────────────────────────────
+// ── Sort + pagination ──────────────────────────────────────────────────────
 
 type WorkerSortKey = 'name' | 'position' | 'wage' | 'services'
 
-const sortKey = ref<WorkerSortKey>('name')
-const sortDir = ref<'asc' | 'desc'>('asc')
-
-function toggleSort(key: WorkerSortKey): void {
-  if (sortKey.value === key) sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc'
-  else { sortKey.value = key; sortDir.value = 'asc' }
-}
-
-const sorted = computed(() => {
-  const d = sortDir.value === 'asc' ? 1 : -1
-  return [...filtered.value].sort((a, b) => {
-    switch (sortKey.value) {
-      case 'name':     return d * a.name.localeCompare(b.name)
-      case 'position': return d * a.position.localeCompare(b.position)
-      case 'wage':     return d * (a.wagePerHour - b.wagePerHour)
-      case 'services': return d * (a.providedServices.length - b.providedServices.length)
-      default:         return 0
-    }
+const { sortKey, sortDir, toggleSort, sorted, paginated, loadMore } =
+  useSortableList<Worker, WorkerSortKey>(filtered, {
+    defaultKey: 'name',
+    pageSize: 20,
+    comparators: {
+      name: (a, b, d) => d * a.name.localeCompare(b.name),
+      position: (a, b, d) => d * a.position.localeCompare(b.position),
+      wage: (a, b, d) => d * (a.wagePerHour - b.wagePerHour),
+      services: (a, b, d) => d * (a.providedServices.length - b.providedServices.length),
+    },
   })
-})
-
-// ── Pagination ─────────────────────────────────────────────────────────────
-
-const pageSize = ref(20)
-
-// Reset to first page whenever filter or sort changes.
-watch([searchQuery, sortKey, sortDir], () => { pageSize.value = 20 })
-
-const paginated = computed(() => sorted.value.slice(0, pageSize.value))
-
-function loadMore(): void { pageSize.value += 20 }
 
 // ── Create / Edit modal ────────────────────────────────────────────────────
 

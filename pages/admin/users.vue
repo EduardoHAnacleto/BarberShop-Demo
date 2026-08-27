@@ -33,46 +33,27 @@ const filtered = computed(() => {
   })
 })
 
-// ── Sort state ─────────────────────────────────────────────────────────────
+// ── Sort + pagination ──────────────────────────────────────────────────────
 
 type UserSortKey = 'role' | 'status' | 'lockout'
 
-const sortKey = ref<UserSortKey>('role')
-const sortDir = ref<'asc' | 'desc'>('asc')
-
-function toggleSort(key: UserSortKey): void {
-  if (sortKey.value === key) sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc'
-  else { sortKey.value = key; sortDir.value = 'asc' }
-}
-
-const sorted = computed(() => {
-  const d = sortDir.value === 'asc' ? 1 : -1
-  return [...filtered.value].sort((a, b) => {
-    switch (sortKey.value) {
-      case 'role':   return d * (a.userRole - b.userRole)
-      case 'status': return d * ((a.isActive ? 1 : 0) - (b.isActive ? 1 : 0))
-      case 'lockout': {
-        // Null lockouts go last regardless of direction.
+const { sortKey, sortDir, toggleSort, sorted, paginated, loadMore } =
+  useSortableList<User, UserSortKey>(filtered, {
+    defaultKey: 'role',
+    pageSize: 20,
+    comparators: {
+      role: (a, b, d) => d * (a.userRole - b.userRole),
+      status: (a, b, d) => d * ((a.isActive ? 1 : 0) - (b.isActive ? 1 : 0)),
+      // Null lockouts stay last in both directions, which is why the direction
+      // is applied inside the comparator rather than to its result.
+      lockout: (a, b, d) => {
         if (!a.lockoutEnd && !b.lockoutEnd) return 0
         if (!a.lockoutEnd) return 1
         if (!b.lockoutEnd) return -1
         return d * (new Date(a.lockoutEnd).getTime() - new Date(b.lockoutEnd).getTime())
-      }
-      default: return 0
-    }
+      },
+    },
   })
-})
-
-// ── Pagination ─────────────────────────────────────────────────────────────
-
-const pageSize = ref(20)
-
-// Reset to first page whenever filter or sort changes.
-watch([searchQuery, roleFilter, sortKey, sortDir], () => { pageSize.value = 20 })
-
-const paginated = computed(() => sorted.value.slice(0, pageSize.value))
-
-function loadMore(): void { pageSize.value += 20 }
 
 // ── Create / Edit modal ────────────────────────────────────────────────────
 
