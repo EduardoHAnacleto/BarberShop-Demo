@@ -13,7 +13,7 @@ services:
     image: mcr.microsoft.com/mssql/server:2022-latest
     container_name: barbershop-sqlserver
     environment:
-      SA_PASSWORD: "${SA_PASSWORD:-BarberShop@2024}"
+      SA_PASSWORD: "${SA_PASSWORD:?SA_PASSWORD is required - copy .env.example to .env and set it}"
       ACCEPT_EULA: "Y"
       MSSQL_PID: "Express"
     volumes:
@@ -28,7 +28,7 @@ services:
           "/opt/mssql-tools18/bin/sqlcmd",
           "-S", "localhost",
           "-U", "sa",
-          "-P", "${SA_PASSWORD:-BarberShop@2024}",
+          "-P", "${SA_PASSWORD:?SA_PASSWORD is required - copy .env.example to .env and set it}",
           "-Q", "SELECT 1",
           "-C"
         ]
@@ -46,16 +46,16 @@ services:
       sqlserver:
         condition: service_healthy
     environment:
-      SA_PASSWORD: "${SA_PASSWORD:-BarberShop@2024}"
+      SA_PASSWORD: "${SA_PASSWORD:?SA_PASSWORD is required - copy .env.example to .env and set it}"
     entrypoint: /bin/bash
     command:
       - -c
       - |
-        /opt/mssql-tools18/bin/sqlcmd -S sqlserver -U sa -P "${SA_PASSWORD:-BarberShop@2024}" -C -l 30 -Q "
+        /opt/mssql-tools18/bin/sqlcmd -S sqlserver -U sa -P "${SA_PASSWORD:?SA_PASSWORD is required - copy .env.example to .env and set it}" -C -l 30 -Q "
           IF NOT EXISTS (SELECT name FROM sys.databases WHERE name = 'barbershop')
             CREATE DATABASE barbershop;
         "
-        /opt/mssql-tools18/bin/sqlcmd -S sqlserver -U sa -P "${SA_PASSWORD:-BarberShop@2024}" -d barbershop -C -l 30 -Q "
+        /opt/mssql-tools18/bin/sqlcmd -S sqlserver -U sa -P "${SA_PASSWORD:?SA_PASSWORD is required - copy .env.example to .env and set it}" -d barbershop -C -l 30 -Q "
           IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[Services]') AND type = 'U')
           BEGIN CREATE TABLE [dbo].[Services] ([ServiceId] INT NOT NULL IDENTITY(1,1), [ServiceName] NVARCHAR(100) NOT NULL, [ServiceDescription] NVARCHAR(500) NOT NULL DEFAULT '', [ServiceDuration] INT NOT NULL, [ServicePrice] DECIMAL(10,2) NOT NULL, [CreatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE(), [LastUpdatedAt] DATETIME2 NULL, CONSTRAINT [PK_Services] PRIMARY KEY ([ServiceId])); END
           IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[Customers]') AND type = 'U')
@@ -93,7 +93,7 @@ services:
           IF NOT EXISTS (SELECT 1 FROM [dbo].[BusinessSchedules])
           BEGIN INSERT INTO [dbo].[BusinessSchedules] ([DayOfWeek],[IsOpen],[OpenTime],[CloseTime],[BreakStart],[BreakEnd]) VALUES (0,0,NULL,NULL,NULL,NULL),(1,1,'09:00','18:00','12:00','13:00'),(2,1,'09:00','18:00','12:00','13:00'),(3,1,'09:00','18:00','12:00','13:00'),(4,1,'09:00','18:00','12:00','13:00'),(5,1,'09:00','18:00','12:00','13:00'),(6,1,'10:30','16:00',NULL,NULL); END
           IF NOT EXISTS (SELECT 1 FROM [dbo].[Users] WHERE [UserEmail] = 'admin@barbershop.com')
-          BEGIN INSERT INTO [dbo].[Users] ([UserEmail],[UserPasswordHash],[UserRole],[UserIsActive],[UserCreatedAt],[UserFailedLoginAttempts]) VALUES ('admin@barbershop.com','\$2a\$\$11\$\$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2uheWG/igi.',3,1,GETUTCDATE(),0); END
+          BEGIN INSERT INTO [dbo].[Users] ([UserEmail],[UserPasswordHash],[UserRole],[UserIsActive],[UserCreatedAt],[UserFailedLoginAttempts]) VALUES ('admin@barbershop.com','\$2a\$11\$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2uheWG/igi.',3,1,GETUTCDATE(),0); END
         "
     restart: "no"
 
@@ -117,9 +117,9 @@ services:
     environment:
       - ASPNETCORE_ENVIRONMENT=Production
       - ASPNETCORE_URLS=http://+:8080
-      - ConnectionStrings__DefaultConnection=Server=sqlserver;Database=barbershop;User Id=sa;Password=${SA_PASSWORD:-BarberShop@2024};TrustServerCertificate=True;
+      - ConnectionStrings__DefaultConnection=Server=sqlserver;Database=barbershop;User Id=sa;Password=${SA_PASSWORD:?SA_PASSWORD is required - copy .env.example to .env and set it};TrustServerCertificate=True;
       - ConnectionStrings__Redis=redis:6379
-      - Jwt__Key=${JWT_KEY:-BarberShopSuperSecretKeyForProduction32Chars12}
+      - Jwt__Key=${JWT_KEY:?JWT_KEY is required - copy .env.example to .env and set a 32+ char random value}
       - Jwt__Issuer=BarberShop.API
       - Jwt__Audience=BarberShop.Client
       - Jwt__ExpiresInMinutes=60
@@ -208,7 +208,7 @@ services:
       sqlserver:
         condition: service_healthy
     environment:
-      SA_PASSWORD: "${SA_PASSWORD:-BarberShop@2024}"
+      SA_PASSWORD: "${SA_PASSWORD:?SA_PASSWORD is required - copy .env.example to .env and set it}"
       BACKUP_INTERVAL_MINUTES: "${BACKUP_INTERVAL_MINUTES:-1440}"
       BACKUP_RETENTION: "${BACKUP_RETENTION:-14}"
     volumes:
