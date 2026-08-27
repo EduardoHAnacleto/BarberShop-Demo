@@ -3,8 +3,10 @@
 // See sprint plan S4.2 for the full spec.
 import dayjs from 'dayjs'
 import type { Appointment, ReportsSummary } from '~/types'
+import { zonedNowWallClock } from '~/utils/localDate'
 
 const { api } = useApi()
+const shopTimeZone = useRuntimeConfig().public.shopTimeZone as string
 const { onAppointmentsChanged, onScheduleChanged } = useSignalR()
 
 // Async-loaded chart components so Chart.js is not in the initial bundle.
@@ -54,7 +56,8 @@ async function refreshReports(): Promise<void> {
 const isOpen = ref<boolean | null>(null)
 
 async function refreshOpenStatus(): Promise<void> {
-  isOpen.value = await scheduleStore.checkIsOpen(new Date().toISOString())
+  // Shop wall-clock, not an instant — see the note in IsOpenBanner.vue.
+  isOpen.value = await scheduleStore.checkIsOpen(zonedNowWallClock(shopTimeZone))
 }
 
 // ── Today's appointments — sorted by scheduledFor ASC ──────────────────────

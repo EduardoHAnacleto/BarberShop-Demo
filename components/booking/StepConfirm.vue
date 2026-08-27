@@ -2,6 +2,7 @@
 // Step 3 of the booking flow: booking summary + customer contact form.
 // Validates the form locally before emitting the confirm event.
 import type { Service, Worker } from '~/types'
+import { parseLocalDate } from '~/utils/localDate'
 
 const { locale } = useI18n()
 // Locale-aware paths for the terms/privacy consent links below the submit
@@ -46,9 +47,14 @@ const isValid = computed(
   () => name.value.trim().length > 0 && emailRegex.test(email.value),
 )
 
-// Formats an ISO date string as "Month DD, YYYY" (localized to the active locale).
+// Formats a date-only string ("YYYY-MM-DD") as "Month DD, YYYY" in the active
+// locale. parseLocalDate is required here: `new Date("2026-09-10")` is parsed
+// as UTC midnight per spec, so rendering it in a negative-offset zone showed
+// the *previous* day — on the last screen the customer reads before confirming,
+// while the booking itself was created for the correct day.
 function fmtDate(iso: string): string {
-  const d = new Date(iso)
+  const d = parseLocalDate(iso)
+  if (!d) return iso
   return d.toLocaleDateString(locale.value, { month: 'long', day: '2-digit', year: 'numeric' })
 }
 

@@ -43,25 +43,37 @@ const calendarEvent = computed<CalendarEvent | null>(() => {
     location: (config.public.shopAddress as string) ?? '',
     start: scheduledFor,
     durationMinutes: duration,
+    timeZone: config.public.shopTimeZone as string,
   }
 })
 
+// null when the query data does not describe a usable event (a malformed
+// scheduledFor, a non-numeric duration). The template hides both calendar
+// actions in that case instead of offering a link that cannot work.
 const googleUrl = computed(() =>
-  calendarEvent.value ? googleCalendarUrl(calendarEvent.value) : '#',
+  calendarEvent.value ? googleCalendarUrl(calendarEvent.value) : null,
 )
 
 // Downloads the appointment as an .ics file (reusing the blob-download helper).
 function downloadIcs(): void {
   if (!calendarEvent.value) return
   const ics = buildIcs(calendarEvent.value)
+  if (!ics) return
   if (typeof document === 'undefined') return
+
   const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8;' })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
   link.download = 'appointment.ics'
+  // Appended to the DOM before clicking: a detached anchor works in Chromium
+  // but has historically been ignored by Firefox.
+  document.body.appendChild(link)
   link.click()
-  URL.revokeObjectURL(url)
+  document.body.removeChild(link)
+  // Deferred revoke — revoking synchronously can cancel a download that the
+  // browser has not started reading yet.
+  setTimeout(() => URL.revokeObjectURL(url), 0)
 }
 </script>
 
@@ -108,8 +120,8 @@ function downloadIcs(): void {
         <p class="font-mono text-2xl text-gold-400 font-bold">{{ appointmentId }}</p>
       </div>
 
-      <!-- Add to calendar — only when we have the event details. -->
-      <div v-if="calendarEvent" class="flex flex-wrap items-center justify-center gap-3 mb-6">
+      <!-- Add to calendar — only when the query data yields a usable event. -->
+      <div v-if="googleUrl" class="flex flex-wrap items-center justify-center gap-3 mb-6">
         <button type="button" class="btn-outline text-sm" @click="downloadIcs">
           {{ $t('bookingSuccess.downloadIcs') }}
         </button>

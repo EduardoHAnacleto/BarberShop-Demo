@@ -2,8 +2,10 @@
 // Displays real-time shop open/closed status by polling the API every 5 minutes.
 // Emits no events — purely presentational with its own data lifecycle.
 import type { BusinessSchedule } from '~/types'
+import { zonedDayOfWeek, zonedNowWallClock } from '~/utils/localDate'
 
 const { api } = useApi()
+const shopTimeZone = useRuntimeConfig().public.shopTimeZone as string
 
 // null indicates the first fetch has not completed yet (show skeleton).
 const isOpen = ref<boolean | null>(null)
@@ -12,13 +14,18 @@ const scheduleToday = ref<BusinessSchedule | null>(null)
 // Fetches both the open-state flag and today's schedule for the time text.
 async function checkStatus(): Promise<void> {
   try {
-    const now = new Date().toISOString()
-    const result = await api.schedule.isOpen(now)
+    // Send the shop's wall-clock time, not an instant. The API compares the
+    // value's raw DayOfWeek/TimeOfDay against the business hours without any
+    // timezone conversion, so sending `toISOString()` (UTC, with a Z) made it
+    // compare UTC hours against local opening hours — the banner read "Closed"
+    // at 17:00 in a UTC-3 shop and "Open Now" at 07:00. Deriving both the time
+    // and the weekday from the same zone also stops the badge and the
+    // "Opens at" text from disagreeing across midnight.
+    const result = await api.schedule.isOpen(zonedNowWallClock(shopTimeZone))
     isOpen.value = result.isOpen
 
     // Fetch today's schedule so we can display open/close times.
-    const dayOfWeek = new Date().getDay()
-    scheduleToday.value = await api.schedule.getByDay(dayOfWeek)
+    scheduleToday.value = await api.schedule.getByDay(zonedDayOfWeek(shopTimeZone))
   } catch {
     // Fail silently — the banner remains in its current state.
   }

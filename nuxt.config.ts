@@ -111,6 +111,12 @@ export default defineNuxtConfig({
       shopEmail: 'info@barbershop.com',
       shopLat: '-36.8682',
       shopLng: '174.7620',
+      // IANA timezone the shop's opening hours and appointment times are
+      // expressed in. The API stores ScheduledFor as a naive wall-clock value,
+      // so the frontend needs to know which clock that is: without it, a client
+      // (or owner) in a different zone gets .ics files and open/closed banners
+      // shifted by the offset between their browser and the shop.
+      shopTimeZone: 'Pacific/Auckland',
       // Optional Google Maps Embed API key (NUXT_PUBLIC_GOOGLE_MAPS_API_KEY).
       // Without it, a no-key embed URL is used (suitable for development).
       googleMapsApiKey: '',

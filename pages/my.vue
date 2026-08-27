@@ -5,13 +5,20 @@
 import dayjs from 'dayjs'
 import type { Customer, Appointment, Review, LoyaltyStatus, WaitlistEntry } from '~/types'
 import { AppointmentStatus } from '~/types'
-import { isInDateRange, byProximityToNow } from '~/utils/appointmentFilters'
+import { isInDateRange, byScheduledTime } from '~/utils/appointmentFilters'
+import { toLocalIsoDate } from '~/utils/localDate'
 import type { DateFilter } from '~/utils/appointmentFilters'
 
 definePageMeta({ layout: 'default', middleware: 'auth' })
 
 const { api } = useApi()
 const toast = useToast()
+
+// Reactive "now" (refreshed every 60s) so an appointment crossing its start
+// time while the page is open moves from Upcoming to Past without a reload,
+// and so the date picker's minimum rolls over at midnight. Declared up here
+// because several computeds below depend on it.
+const now = useNow({ interval: 60_000 })
 const { userId, logout } = useAuth()
 
 // ── Change password ─────────────────────────────────────────────────────────
@@ -87,7 +94,12 @@ const rescheduleLoading = ref(false)
 const rescheduleSaving = ref(false)
 
 // Earliest selectable day (today) for the date input.
-const todayIso = new Date().toISOString().slice(0, 10)
+// Computed, and derived from the local calendar rather than from
+// toISOString(): the UTC slice returned tomorrow's date for anyone east of the
+// prime meridian late in the evening, so "today" silently dropped out of the
+// picker before midnight. Being a computed also keeps it correct in a PWA left
+// open overnight, where the old const froze on the day the page was opened.
+const todayIso = computed(() => toLocalIsoDate(now.value))
 
 function openReschedule(appt: Appointment): void {
   reschedulingAppt.value = appt
@@ -234,13 +246,9 @@ async function saveProfile(): Promise<void> {
 
 // ── Appointment classification ────────────────────────────────────────────────
 
-// Reactive "now" (refreshed every 60s) so an appointment crossing its start
-// time while the page is open moves from Upcoming to Past without a reload.
-const now = useNow({ interval: 60_000 })
-
 // Keeps only appointments whose scheduledFor falls inside the selected period.
 const filtered = computed(() =>
-  appointments.value.filter((a) => isInDateRange(a.scheduledFor, filter.value)),
+  appointments.value.filter((a) => isInDateRange(a.scheduledFor, filter.value, now.value)),
 )
 
 // Upcoming: Scheduled status with a future date, OR currently OnGoing.
@@ -251,7 +259,7 @@ const activeAppointments = computed(() =>
         a.status === AppointmentStatus.OnGoing ||
         (a.status === AppointmentStatus.Scheduled && new Date(a.scheduledFor) > now.value),
     )
-    .sort((a, b) => byProximityToNow(a, b, 'asc')),
+    .sort((a, b) => byScheduledTime(a, b, 'asc')),
 )
 
 // Past: completed, cancelled, deleted, or scheduled but date already passed.
@@ -264,7 +272,7 @@ const pastAppointments = computed(() =>
         a.status === AppointmentStatus.Deleted ||
         (a.status === AppointmentStatus.Scheduled && new Date(a.scheduledFor) <= now.value),
     )
-    .sort((a, b) => byProximityToNow(a, b, 'desc')),
+    .sort((a, b) => byScheduledTime(a, b, 'desc')),
 )
 
 // ── Cancel ────────────────────────────────────────────────────────────────────

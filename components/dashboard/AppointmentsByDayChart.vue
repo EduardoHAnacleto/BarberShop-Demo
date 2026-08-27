@@ -9,6 +9,14 @@ import { groupByDayAndStatus, lastNDays } from '~/utils/dashboardAggregations'
 
 const props = defineProps<{ appointments: Appointment[] }>()
 
+const shopTimeZone = useRuntimeConfig().public.shopTimeZone as string
+
+// Reactive clock so the 7-day window rolls over at midnight. A bare
+// `new Date()` inside the computed below is not a reactive dependency, so a
+// dashboard left open overnight kept rendering yesterday's window while the
+// header's date (which does tick) disagreed with it.
+const now = useNow({ interval: 60_000 })
+
 // Status → display config for the bar chart series.
 const STATUS_SERIES: Array<{ status: AppointmentStatus; label: string; color: string }> = [
   { status: AppointmentStatus.Scheduled, label: 'Scheduled', color: '#60a5fa' },
@@ -20,7 +28,7 @@ const STATUS_SERIES: Array<{ status: AppointmentStatus; label: string; color: st
 // Build the chart data once per prop change. Days are always the last 7
 // regardless of whether they contain any appointments.
 const chartData = computed(() => {
-  const days = lastNDays(7)
+  const days = lastNDays(7, now.value, shopTimeZone)
   const grouped = groupByDayAndStatus(props.appointments)
   return {
     labels: days.map((d) => dayjs(d).format('ddd DD')),
