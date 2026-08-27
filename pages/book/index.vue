@@ -11,8 +11,8 @@ import { AppointmentStatus } from '~/types'
 
 definePageMeta({ layout: 'default' })
 
-const route = useRoute()
 const router = useRouter()
+const route = useRoute()
 const { api } = useApi()
 const toast = useToast()
 const { isLoggedIn, userId, userEmail } = useAuth()
@@ -77,7 +77,15 @@ const prefill = reactive({ name: '', email: '', phone: '' })
 const canAdvance = computed<boolean>(() => {
   if (step.value === 1) return selectedService.value !== null
   if (step.value === 2) {
-    return selectedWorker.value !== null && selectedDate.value !== '' && selectedTime.value !== ''
+    // The worker must still be in the current roster, not merely non-null:
+    // the roster is refetched whenever the service changes, and a stale
+    // selection would otherwise sail through to the confirmation step.
+    return (
+      selectedWorker.value !== null
+      && workers.value.some((w) => w.id === selectedWorker.value?.id)
+      && selectedDate.value !== ''
+      && selectedTime.value !== ''
+    )
   }
   return false
 })
@@ -91,10 +99,56 @@ function goBack(): void {
   if (step.value > 1) step.value--
 }
 
+// Mirror the current step into the URL.
+//
+// Without this the wizard was invisible to history: on step 2 the browser's
+// Back gesture — which on mobile is the edge swipe people use constantly —
+// left the booking flow entirely and returned to the landing page, discarding
+// everything selected so far. router.replace (not push) keeps one history
+// entry per visit while still letting the route reflect where the user is.
+watch(step, (value) => {
+  router.replace({ query: { ...route.query, step: String(value) } })
+})
+
+// Restores the step from the URL on load, clamped to what the current
+// selections can actually support: a bookmarked or reloaded ?step=3 has no
+// service or worker behind it, and dropping the user straight into the
+// confirmation screen with empty state would be worse than starting over.
+function restoreStepFromQuery(): void {
+  const requested = Number(route.query.step)
+  if (!Number.isInteger(requested) || requested < 1 || requested > 3) return
+
+  let allowed = 1
+  if (selectedService.value) allowed = 2
+  if (selectedService.value && selectedWorker.value && selectedDate.value && selectedTime.value) {
+    allowed = 3
+  }
+  step.value = Math.min(requested, allowed)
+}
+
 // ── Service selection ─────────────────────────────────────────────────────────
 
 function selectService(serviceId: number): void {
-  selectedService.value = services.value.find((s) => s.id === serviceId) ?? null
+  const next = services.value.find((s) => s.id === serviceId) ?? null
+  if (next?.id === selectedService.value?.id) return
+
+  selectedService.value = next
+
+  // Reset everything downstream, exactly as selectWorker does. Without this,
+  // going back to step 1 and picking a different service kept the previously
+  // chosen worker, date and time — all computed for the old service's duration
+  // and its own roster. The worker list is refetched and the old worker drops
+  // out of it, but selectedWorker is a separate ref and still pointed at them,
+  // so canAdvance stayed true while the step-2 UI rendered neither a date
+  // picker nor a time grid. "Continue" was lit on an empty screen, and step 3
+  // would then confirm a 2-hour service with a barber who does not perform it,
+  // in a slot sized for 30 minutes.
+  selectedWorker.value = null
+  workers.value = []
+  selectedDate.value = ''
+  selectedTime.value = ''
+  dayIsClosed.value = false
+  timeSlots.value = []
 }
 
 // ── Worker selection ──────────────────────────────────────────────────────────
@@ -124,16 +178,31 @@ function selectWorker(workerId: number): void {
 
 // Fetches (or re-fetches) the server-computed availability for the current
 // worker/date/service selection. Preserves the chosen time if it is still free.
+// Monotonic request counter. Availability responses are applied only if they
+// belong to the most recent request: the user can change day or barber while a
+// slower earlier call is still in flight, and every hub push
+// (any other customer booking anything) fires another concurrent call. Without
+// this guard a stale response overwrote the grid with another day's slots while
+// the picker showed the new date, and loadingSchedule had already gone false —
+// so nothing on screen suggested the times were wrong.
+let availabilityRequestId = 0
+
 async function loadAvailability(): Promise<void> {
   if (!selectedDate.value || !selectedWorker.value || !selectedService.value) return
 
+  const requestId = ++availabilityRequestId
+  const forDate = selectedDate.value
+  const forWorkerId = selectedWorker.value.id
+  const forServiceId = selectedService.value.id
+
   loadingSchedule.value = true
   try {
-    const result = await api.workers.availability(
-      selectedWorker.value.id,
-      selectedDate.value,
-      selectedService.value.id,
-    )
+    const result = await api.workers.availability(forWorkerId, forDate, forServiceId)
+
+    // Superseded, or the selection moved on while we waited: drop it.
+    if (requestId !== availabilityRequestId) return
+    if (forDate !== selectedDate.value || forWorkerId !== selectedWorker.value?.id) return
+
     timeSlots.value = result.slots
     // If someone booked the slot this user had selected, clear it so they
     // cannot submit a now-unavailable time.
@@ -144,11 +213,14 @@ async function loadAvailability(): Promise<void> {
     // "closed"; the server tells us which one this is.
     dayIsClosed.value = !result.isOpen
   } catch (err: unknown) {
+    if (requestId !== availabilityRequestId) return
     const msg = (err as { response?: { data?: string } }).response?.data ?? t('booking.failedToLoadAvailability')
     toast.error(typeof msg === 'string' ? msg : t('booking.failedToLoadAvailability'))
     dayIsClosed.value = true
   } finally {
-    loadingSchedule.value = false
+    // Only the newest request owns the loading flag, so an old response
+    // resolving late cannot clear the spinner for the one still running.
+    if (requestId === availabilityRequestId) loadingSchedule.value = false
   }
 }
 
@@ -231,6 +303,13 @@ async function handleConfirm(
         phoneNumber: payload.phone,
       })
       customerId = customer.id
+      // Remember it. The appointment POST below can still fail — most commonly
+      // a 409 when someone takes the slot first — and the customer record has
+      // already been written by then. Without this, every retry created
+      // another duplicate: four attempts at four different times left four
+      // Customer rows for one person, three of them orphaned with no
+      // appointment, skewing the new-customer report and duplicating marketing.
+      existingCustomerId.value = customer.id
     }
 
     // 2. Build the ISO scheduledFor string from the selected date + time.
@@ -250,7 +329,16 @@ async function handleConfirm(
         scheduledFor,
         repeatWeeks: payload.repeatWeeks,
       })
-      firstAppointmentId = result.created[0]?.id ?? 0
+      // Every week conflicted: nothing was booked. Sending the user to the
+      // success page anyway showed "Appointment #0" (the `?? 0` stringified to
+      // "0", which is truthy in the template's v-if) with no explanation of the
+      // skipped dates, so they left believing they had a booking.
+      if (result.created.length === 0) {
+        toast.error(t('booking.recurringAllSkipped'))
+        submitting.value = false
+        return
+      }
+      firstAppointmentId = result.created[0]!.id
       recurringSummary = { createdCount: result.created.length, skippedCount: result.skippedDates.length }
     } else {
       const appointment = await api.appointments.create({
@@ -325,6 +413,9 @@ onMounted(async () => {
     const match = services.value.find((s) => s.id === qId)
     if (match) selectedService.value = match
   }
+
+  // Now that the service is known, honour ?step= if it is reachable.
+  restoreStepFromQuery()
 
   // Resolve the logged-in customer's profile to pre-fill step 3.
   // Non-fatal: if this fails the form is left empty for manual input.

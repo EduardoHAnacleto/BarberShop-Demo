@@ -126,7 +126,8 @@
     "signInToJoinWaitlist": "Faça login para entrar na lista de espera",
     "joinedWaitlist": "Você está na lista de espera — enviaremos um e-mail se um horário abrir.",
     "couldNotJoinWaitlist": "Não foi possível entrar na lista de espera",
-    "bookingFailed": "Falha ao agendar. Tente novamente."
+    "bookingFailed": "Falha ao agendar. Tente novamente.",
+    "recurringAllSkipped": "Nenhuma semana da série estava disponível — todas as datas conflitaram com agendamentos existentes."
   },
   "bookingSuccess": {
     "title": "Agendamento Confirmado!",

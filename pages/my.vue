@@ -113,6 +113,12 @@ function closeReschedule(): void {
   reschedulingAppt.value = null
 }
 
+// Monotonic request counter — see the note on the same guard in book/index.vue.
+// Typing a date by hand fires @change on each edit in some browsers, so three
+// requests can be in flight from "1", "10", "10/09"; whichever answered last
+// used to win regardless of which date it described.
+let rescheduleRequestId = 0
+
 // Loads the worker's server-computed availability for the chosen day/service.
 async function onRescheduleDateChange(): Promise<void> {
   rescheduleTime.value = ''
@@ -120,19 +126,27 @@ async function onRescheduleDateChange(): Promise<void> {
   const appt = reschedulingAppt.value
   if (!appt || !rescheduleDate.value) return
 
+  const requestId = ++rescheduleRequestId
+  const forDate = rescheduleDate.value
+
   rescheduleLoading.value = true
   try {
     const result = await api.workers.availability(
       appt.workerId,
-      rescheduleDate.value,
+      forDate,
       appt.serviceId,
     )
+    // Superseded, or the modal moved on (different date, or closed entirely).
+    if (requestId !== rescheduleRequestId) return
+    if (forDate !== rescheduleDate.value || reschedulingAppt.value?.id !== appt.id) return
+
     rescheduleSlots.value = result.slots
   } catch (err: unknown) {
+    if (requestId !== rescheduleRequestId) return
     const msg = (err as { response?: { data?: string } }).response?.data ?? 'Failed to load availability'
     toast.error(typeof msg === 'string' ? msg : 'Failed to load availability')
   } finally {
-    rescheduleLoading.value = false
+    if (requestId === rescheduleRequestId) rescheduleLoading.value = false
   }
 }
 

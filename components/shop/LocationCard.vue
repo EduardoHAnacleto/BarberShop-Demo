@@ -29,7 +29,17 @@ const mapSrc = computed<string>(() => {
   <div class="card space-y-4">
     <h3 class="font-display text-lg text-primary">{{ $t('location.findUs') }}</h3>
 
-    <!-- Embedded Google Map. -->
+    <!--
+      Embedded Google Map.
+
+      referrerpolicy is no-referrer, not no-referrer-when-downgrade: this card
+      renders on /book/success, whose URL carries the appointment in its query
+      string (service, worker, scheduledFor). On an HTTPS page the downgrade
+      policy sends the full referring URL, so simply loading the map handed
+      Google the service the customer booked, with whom, and at what time —
+      without any action on their part, and outside anything the privacy policy
+      covers. The Maps Embed API does not need a referrer when a key is set.
+    -->
     <div v-if="mapSrc" class="rounded-lg overflow-hidden border border-border">
       <iframe
         :src="mapSrc"
@@ -37,7 +47,7 @@ const mapSrc = computed<string>(() => {
         class="w-full"
         style="border: 0"
         loading="lazy"
-        referrerpolicy="no-referrer-when-downgrade"
+        referrerpolicy="no-referrer"
         :title="$t('location.mapTitle')"
         :aria-label="$t('location.mapAriaLabel')"
       />

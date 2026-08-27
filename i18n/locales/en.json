@@ -126,7 +126,8 @@
     "signInToJoinWaitlist": "Please sign in to join the waitlist",
     "joinedWaitlist": "You're on the waitlist — we'll email you if a slot opens up.",
     "couldNotJoinWaitlist": "Could not join the waitlist",
-    "bookingFailed": "Booking failed. Please try again."
+    "bookingFailed": "Booking failed. Please try again.",
+    "recurringAllSkipped": "No week in the series was available — every date conflicted with an existing appointment."
   },
   "bookingSuccess": {
     "title": "Booking Confirmed!",
