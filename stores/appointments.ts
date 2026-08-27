@@ -38,32 +38,6 @@ export const useAppointmentsStore = defineStore('appointments', () => {
     }
   }
 
-  // Replaces the local list with appointments matching a specific status.
-  async function fetchByStatus(status: AppointmentStatus): Promise<void> {
-    loading.value = true
-    error.value = null
-    try {
-      items.value = await api.appointments.byStatus(status)
-    } catch (e: unknown) {
-      error.value = (e as Error).message
-    } finally {
-      loading.value = false
-    }
-  }
-
-  // Replaces the local list with appointments inside the given date range.
-  async function fetchByRange(start: string, end: string): Promise<void> {
-    loading.value = true
-    error.value = null
-    try {
-      items.value = await api.appointments.byRange(start, end)
-    } catch (e: unknown) {
-      error.value = (e as Error).message
-    } finally {
-      loading.value = false
-    }
-  }
-
   // ── Mutating actions ───────────────────────────────────────────────────────
 
   // Creates a new appointment. Returns true on success, false on error.
@@ -184,8 +158,6 @@ export const useAppointmentsStore = defineStore('appointments', () => {
     loading,
     error,
     fetchAll,
-    fetchByStatus,
-    fetchByRange,
     create,
     update,
     remove,
