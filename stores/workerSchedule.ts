@@ -83,8 +83,7 @@ export const useWorkerScheduleStore = defineStore('workerSchedule', () => {
       await refetchSilently(workerId)
       return true
     } catch (e: unknown) {
-      const msg = (e as { response?: { data?: string } }).response?.data ?? 'Failed to update worker schedule'
-      toast.error(typeof msg === 'string' ? msg : 'Failed to update worker schedule')
+      toast.error(apiErrorMessage(e, 'Failed to update worker schedule'))
       return false
     }
   }
@@ -97,8 +96,7 @@ export const useWorkerScheduleStore = defineStore('workerSchedule', () => {
       await refetchSilently(workerId)
       return true
     } catch (e: unknown) {
-      const msg = (e as { response?: { data?: string } }).response?.data ?? 'Failed to revert schedule'
-      toast.error(typeof msg === 'string' ? msg : 'Failed to revert schedule')
+      toast.error(apiErrorMessage(e, 'Failed to revert schedule'))
       return false
     }
   }

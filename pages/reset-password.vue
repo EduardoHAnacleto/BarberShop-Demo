@@ -37,8 +37,7 @@ async function handleSubmit(): Promise<void> {
     toast.success(t('resetPassword.successToast'))
     await router.push('/login')
   } catch (err: unknown) {
-    const msg = (err as { response?: { data?: string } }).response?.data ?? t('resetPassword.failed')
-    toast.error(typeof msg === 'string' ? msg : t('resetPassword.failed'))
+    toast.error(apiErrorMessage(err, t('resetPassword.failed')))
   } finally {
     submitting.value = false
   }

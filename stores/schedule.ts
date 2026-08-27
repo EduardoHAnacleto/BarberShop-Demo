@@ -62,8 +62,7 @@ export const useScheduleStore = defineStore('schedule', () => {
       await fetchSchedule()
       return true
     } catch (e: unknown) {
-      const msg = (e as { response?: { data?: string } }).response?.data ?? 'Failed to update schedule'
-      toast.error(typeof msg === 'string' ? msg : 'Failed to update schedule')
+      toast.error(apiErrorMessage(e, 'Failed to update schedule'))
       return false
     }
   }
@@ -76,8 +75,7 @@ export const useScheduleStore = defineStore('schedule', () => {
       await fetchClosures()
       return true
     } catch (e: unknown) {
-      const msg = (e as { response?: { data?: string } }).response?.data ?? 'Failed to add closure'
-      toast.error(typeof msg === 'string' ? msg : 'Failed to add closure')
+      toast.error(apiErrorMessage(e, 'Failed to add closure'))
       return false
     }
   }
@@ -90,8 +88,7 @@ export const useScheduleStore = defineStore('schedule', () => {
       await fetchClosures()
       return true
     } catch (e: unknown) {
-      const msg = (e as { response?: { data?: string } }).response?.data ?? 'Failed to remove closure'
-      toast.error(typeof msg === 'string' ? msg : 'Failed to remove closure')
+      toast.error(apiErrorMessage(e, 'Failed to remove closure'))
       return false
     }
   }

@@ -107,8 +107,7 @@ async function changeStatus(id: number, status: AppointmentStatus, label: string
     if (appt) appt.status = status
     toast.success(label)
   } catch (err: unknown) {
-    const msg = (err as { response?: { data?: string } }).response?.data ?? 'Could not update appointment'
-    toast.error(typeof msg === 'string' ? msg : 'Could not update appointment')
+    toast.error(apiErrorMessage(err, 'Could not update appointment'))
   } finally {
     updatingId.value = null
   }

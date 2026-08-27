@@ -25,29 +25,31 @@ const { userId, logout } = useAuth()
 
 // ── Change password ─────────────────────────────────────────────────────────
 
-const showPasswordForm = ref(false)
-const passwordForm = reactive({ current: '', next: '', confirm: '' })
 const changingPassword = ref(false)
+const passwordFormRef = ref<{ reset: () => void } | null>(null)
 
-async function changePassword(): Promise<void> {
-  if (passwordForm.next.length < MIN_PASSWORD_LENGTH) {
+// Validation and the request stay here rather than in the form component: a
+// successful change revokes every session server-side, so it has to end in the
+// page's logout.
+async function changePassword(payload: { current: string; next: string; confirm: string }): Promise<void> {
+  if (payload.next.length < MIN_PASSWORD_LENGTH) {
     toast.error(t('myAccount.passwordTooShort', { min: MIN_PASSWORD_LENGTH }))
     return
   }
-  if (passwordForm.next !== passwordForm.confirm) {
+  if (payload.next !== payload.confirm) {
     toast.error(t('myAccount.passwordsDoNotMatch'))
     return
   }
 
   changingPassword.value = true
   try {
-    await api.auth.changePassword(passwordForm.current, passwordForm.next)
+    await api.auth.changePassword(payload.current, payload.next)
+    passwordFormRef.value?.reset()
     toast.success(t('myAccount.passwordChanged'))
     // The server revoked every session; send the user back to login.
     await logout()
   } catch (err: unknown) {
-    const msg = (err as { response?: { data?: string } }).response?.data ?? t('myAccount.passwordChangeFailed')
-    toast.error(typeof msg === 'string' ? msg : t('myAccount.passwordChangeFailed'))
+    toast.error(apiErrorMessage(err, t('myAccount.passwordChangeFailed')))
   } finally {
     changingPassword.value = false
   }
@@ -151,8 +153,7 @@ async function onRescheduleDateChange(): Promise<void> {
     rescheduleSlots.value = result.slots
   } catch (err: unknown) {
     if (requestId !== rescheduleRequestId) return
-    const msg = (err as { response?: { data?: string } }).response?.data ?? t('myAccount.availabilityFailed')
-    toast.error(typeof msg === 'string' ? msg : t('myAccount.availabilityFailed'))
+    toast.error(apiErrorMessage(err, t('myAccount.availabilityFailed')))
   } finally {
     if (requestId === rescheduleRequestId) rescheduleLoading.value = false
   }
@@ -180,8 +181,7 @@ async function confirmReschedule(): Promise<void> {
     toast.success(t('myAccount.rescheduled'))
     closeReschedule()
   } catch (err: unknown) {
-    const msg = (err as { response?: { data?: string } }).response?.data ?? t('myAccount.rescheduleFailed')
-    toast.error(typeof msg === 'string' ? msg : t('myAccount.rescheduleFailed'))
+    toast.error(apiErrorMessage(err, t('myAccount.rescheduleFailed')))
   } finally {
     rescheduleSaving.value = false
   }
@@ -219,8 +219,7 @@ async function submitReview(): Promise<void> {
     toast.success(t('myAccount.reviewThanks'))
     closeReview()
   } catch (err: unknown) {
-    const msg = (err as { response?: { data?: string } }).response?.data ?? t('myAccount.reviewFailed')
-    toast.error(typeof msg === 'string' ? msg : t('myAccount.reviewFailed'))
+    toast.error(apiErrorMessage(err, t('myAccount.reviewFailed')))
   } finally {
     submittingReview.value = false
   }
@@ -260,8 +259,7 @@ async function saveProfile(): Promise<void> {
     editMode.value = false
     toast.success(t('myAccount.profileUpdated'))
   } catch (err: unknown) {
-    const msg = (err as { response?: { data?: string } }).response?.data ?? 'Update failed'
-    toast.error(typeof msg === 'string' ? msg : 'Update failed')
+    toast.error(apiErrorMessage(err, 'Update failed'))
   } finally {
     saving.value = false
   }
@@ -309,8 +307,7 @@ async function cancelAppointment(id: number): Promise<void> {
     if (appt) appt.status = AppointmentStatus.Cancelled
     toast.success(t('myAccount.appointmentCancelled'))
   } catch (err: unknown) {
-    const msg = (err as { response?: { data?: string } }).response?.data ?? 'Could not cancel appointment'
-    toast.error(typeof msg === 'string' ? msg : 'Could not cancel appointment')
+    toast.error(apiErrorMessage(err, 'Could not cancel appointment'))
   } finally {
     cancellingId.value = null
   }
@@ -328,8 +325,7 @@ async function leaveWaitlist(id: number): Promise<void> {
     waitlist.value = waitlist.value.filter((w) => w.id !== id)
     toast.success(t('myAccount.waitlistRemoved'))
   } catch (err: unknown) {
-    const msg = (err as { response?: { data?: string } }).response?.data ?? 'Could not leave the waitlist'
-    toast.error(typeof msg === 'string' ? msg : 'Could not leave the waitlist')
+    toast.error(apiErrorMessage(err, 'Could not leave the waitlist'))
   } finally {
     leavingWaitlistId.value = null
   }
@@ -484,38 +480,11 @@ onMounted(loadData)
             </div>
           </form>
 
-          <!-- ── Change password ── -->
-          <div class="mt-5 pt-5 border-t border-subtle">
-            <button
-              v-if="!showPasswordForm"
-              type="button"
-              class="btn-ghost text-sm"
-              @click="showPasswordForm = true"
-            >
-              {{ $t('myAccount.changePassword') }}
-            </button>
-
-            <form v-else class="space-y-3 max-w-sm" @submit.prevent="changePassword">
-              <div>
-                <label class="label" for="pw-current">{{ $t('myAccount.currentPassword') }}</label>
-                <input id="pw-current" v-model="passwordForm.current" type="password" required autocomplete="current-password" class="input w-full">
-              </div>
-              <div>
-                <label class="label" for="pw-next">{{ $t('myAccount.newPassword') }}</label>
-                <input id="pw-next" v-model="passwordForm.next" type="password" required autocomplete="new-password" class="input w-full">
-              </div>
-              <div>
-                <label class="label" for="pw-confirm">{{ $t('myAccount.confirmNewPassword') }}</label>
-                <input id="pw-confirm" v-model="passwordForm.confirm" type="password" required autocomplete="new-password" class="input w-full">
-              </div>
-              <div class="flex gap-3">
-                <button type="submit" class="btn-primary" :disabled="changingPassword">
-                  {{ changingPassword ? 'Changing…' : 'Update password' }}
-                </button>
-                <button type="button" class="btn-ghost" @click="showPasswordForm = false">{{ $t('common.cancel') }}</button>
-              </div>
-            </form>
-          </div>
+          <ClientChangePasswordForm
+            ref="passwordFormRef"
+            :submitting="changingPassword"
+            @submit="changePassword"
+          />
         </div>
 
         <!-- ── My waitlist ── -->
@@ -621,123 +590,31 @@ onMounted(loadData)
       </template>
     </div>
 
-    <!-- ── Reschedule modal ── -->
-    <UiModal
-      :model-value="reschedulingAppt !== null"
-      :title="$t('myAccount.rescheduleAppointment')"
-      size="sm"
-      @update:model-value="(v) => { if (!v) closeReschedule() }"
-    >
-      <div v-if="reschedulingAppt" class="space-y-4">
-        <p class="text-secondary text-sm">
-          {{ reschedulingAppt.serviceName }} with {{ reschedulingAppt.workerName }}
-        </p>
+    <ClientRescheduleModal
+      :appointment="reschedulingAppt"
+      :date="rescheduleDate"
+      :time="rescheduleTime"
+      :min-date="todayIso"
+      :slots="rescheduleSlots"
+      :loading="rescheduleLoading"
+      :saving="rescheduleSaving"
+      @update:date="(v: string) => rescheduleDate = v"
+      @update:time="(v: string) => rescheduleTime = v"
+      @date-change="onRescheduleDateChange"
+      @close="closeReschedule"
+      @confirm="confirmReschedule"
+    />
 
-        <!-- New date. -->
-        <div>
-          <label class="label" for="reschedule-date">{{ $t('myAccount.newDate') }}</label>
-          <input
-            id="reschedule-date"
-            v-model="rescheduleDate"
-            type="date"
-            :min="todayIso"
-            autocomplete="off"
-            class="input w-full"
-            @change="onRescheduleDateChange"
-          >
-        </div>
+    <ClientReviewModal
+      :appointment="reviewingAppt"
+      :rating="reviewForm.rating"
+      :comment="reviewForm.comment"
+      :submitting="submittingReview"
+      @update:rating="(v: number) => reviewForm.rating = v"
+      @update:comment="(v: string) => reviewForm.comment = v"
+      @close="closeReview"
+      @submit="submitReview"
+    />
 
-        <!-- Available slots. -->
-        <div v-if="rescheduleLoading" class="text-muted text-sm">{{ $t('myAccount.loadingAvailability') }}</div>
-        <div v-else-if="rescheduleDate && rescheduleSlots.length === 0" class="text-muted text-sm">
-          {{ $t('myAccount.noTimesAvailable') }}
-        </div>
-        <div v-else-if="rescheduleSlots.length > 0">
-          <span class="label">{{ $t('myAccount.newTime') }}</span>
-          <div class="grid grid-cols-4 gap-2 mt-1">
-            <button
-              v-for="slot in rescheduleSlots"
-              :key="slot"
-              type="button"
-              class="text-sm py-1 rounded border transition-colors"
-              :class="rescheduleTime === slot
-                ? 'border-gold-500 text-gold-300 bg-gold-500/10'
-                : 'border-border text-secondary hover:border-gold-500/50'"
-              @click="rescheduleTime = slot"
-            >
-              {{ slot }}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <template #footer>
-        <button type="button" class="btn-ghost" @click="closeReschedule">{{ $t('common.cancel') }}</button>
-        <button
-          type="button"
-          class="btn-primary"
-          :disabled="!rescheduleTime || rescheduleSaving"
-          @click="confirmReschedule"
-        >
-          {{ rescheduleSaving ? 'Saving…' : 'Confirm' }}
-        </button>
-      </template>
-    </UiModal>
-
-    <!-- ── Leave a review modal ── -->
-    <UiModal
-      :model-value="reviewingAppt !== null"
-      :title="$t('myAccount.leaveReview')"
-      size="sm"
-      @update:model-value="(v) => { if (!v) closeReview() }"
-    >
-      <div v-if="reviewingAppt" class="space-y-4">
-        <p class="text-secondary text-sm">
-          {{ reviewingAppt.serviceName }} with {{ reviewingAppt.workerName }}
-        </p>
-
-        <!-- Star picker. -->
-        <div>
-          <span class="label">{{ $t('myAccount.rating') }}</span>
-          <div class="flex gap-1 mt-1" role="radiogroup" :aria-label="$t('myAccount.rating')">
-            <button
-              v-for="n in 5"
-              :key="n"
-              type="button"
-              class="text-2xl leading-none transition-colors"
-              :class="n <= reviewForm.rating ? 'text-gold-400' : 'text-muted hover:text-gold-500/50'"
-              :aria-pressed="n <= reviewForm.rating"
-              :aria-label="$t('myAccount.starsAria', { count: n }, n)"
-              @click="reviewForm.rating = n"
-            >★</button>
-          </div>
-        </div>
-
-        <!-- Comment. -->
-        <div>
-          <label class="label" for="review-comment">{{ $t('myAccount.commentOptional') }}</label>
-          <textarea
-            id="review-comment"
-            v-model="reviewForm.comment"
-            rows="3"
-            maxlength="1000"
-            class="input w-full"
-            :placeholder="$t('myAccount.howWasVisit')"
-          />
-        </div>
-      </div>
-
-      <template #footer>
-        <button type="button" class="btn-ghost" @click="closeReview">{{ $t('common.cancel') }}</button>
-        <button
-          type="button"
-          class="btn-primary"
-          :disabled="reviewForm.rating < 1 || submittingReview"
-          @click="submitReview"
-        >
-          {{ submittingReview ? 'Submitting…' : 'Submit review' }}
-        </button>
-      </template>
-    </UiModal>
   </div>
 </template>

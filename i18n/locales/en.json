@@ -62,7 +62,9 @@
     "switchToDark": "Switch to dark mode",
     "updateAvailable": "A new version is available.",
     "updateNow": "Update now",
-    "couldNotLoad": "Couldn't load this"
+    "couldNotLoad": "Couldn't load this",
+    "saving": "Saving…",
+    "submitting": "Submitting…"
   },
   "login": {
     "title": "Client Sign In",
@@ -297,6 +299,9 @@
     "starsAria": "{count} star | {count} stars",
     "myWaitlist": "My Waitlist",
     "waitlistRemoved": "Removed from waitlist",
-    "appointmentCancelled": "Appointment cancelled"
+    "appointmentCancelled": "Appointment cancelled",
+    "submitReview": "Submit review",
+    "changingPassword": "Changing…",
+    "updatePassword": "Update password"
   }
 }

@@ -139,9 +139,7 @@ export function useAuth() {
       return true
     } catch (error: unknown) {
       // Show the API's error message verbatim so lockout messages reach the user.
-      const message =
-        (error as { response?: { data?: string } }).response?.data ?? 'Login failed'
-      toast.error(typeof message === 'string' ? message : 'Login failed')
+      toast.error(apiErrorMessage(error, 'Login failed'))
       return false
     }
   }
@@ -161,9 +159,7 @@ export function useAuth() {
       toast.success('Signed in with Google')
       return true
     } catch (error: unknown) {
-      const message =
-        (error as { response?: { data?: string } }).response?.data ?? 'Google login failed'
-      toast.error(typeof message === 'string' ? message : 'Google login failed')
+      toast.error(apiErrorMessage(error, 'Google login failed'))
       return false
     }
   }

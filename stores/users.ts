@@ -44,8 +44,7 @@ export const useUsersStore = defineStore('users', () => {
       toast.success('User created')
       return true
     } catch (e: unknown) {
-      const msg = (e as { response?: { data?: string } }).response?.data ?? 'Failed to create user'
-      toast.error(typeof msg === 'string' ? msg : 'Failed to create user')
+      toast.error(apiErrorMessage(e, 'Failed to create user'))
       return false
     }
   }
@@ -57,8 +56,7 @@ export const useUsersStore = defineStore('users', () => {
       toast.success('User updated')
       return true
     } catch (e: unknown) {
-      const msg = (e as { response?: { data?: string } }).response?.data ?? 'Failed to update user'
-      toast.error(typeof msg === 'string' ? msg : 'Failed to update user')
+      toast.error(apiErrorMessage(e, 'Failed to update user'))
       return false
     }
   }
@@ -70,8 +68,7 @@ export const useUsersStore = defineStore('users', () => {
       toast.success('User removed')
       return true
     } catch (e: unknown) {
-      const msg = (e as { response?: { data?: string } }).response?.data ?? 'Failed to remove user'
-      toast.error(typeof msg === 'string' ? msg : 'Failed to remove user')
+      toast.error(apiErrorMessage(e, 'Failed to remove user'))
       return false
     }
   }
@@ -84,8 +81,7 @@ export const useUsersStore = defineStore('users', () => {
       toast.success('User unlocked')
       return true
     } catch (e: unknown) {
-      const msg = (e as { response?: { data?: string } }).response?.data ?? 'Failed to unlock user'
-      toast.error(typeof msg === 'string' ? msg : 'Failed to unlock user')
+      toast.error(apiErrorMessage(e, 'Failed to unlock user'))
       return false
     }
   }

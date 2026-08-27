@@ -62,7 +62,9 @@
     "switchToDark": "Mudar para o tema escuro",
     "updateAvailable": "Uma nova versão está disponível.",
     "updateNow": "Atualizar agora",
-    "couldNotLoad": "Não foi possível carregar"
+    "couldNotLoad": "Não foi possível carregar",
+    "saving": "Salvando…",
+    "submitting": "Enviando…"
   },
   "login": {
     "title": "Login do Cliente",
@@ -297,6 +299,9 @@
     "starsAria": "{count} estrela | {count} estrelas",
     "myWaitlist": "Minha lista de espera",
     "waitlistRemoved": "Removido da lista de espera",
-    "appointmentCancelled": "Agendamento cancelado"
+    "appointmentCancelled": "Agendamento cancelado",
+    "submitReview": "Enviar avaliação",
+    "changingPassword": "Alterando…",
+    "updatePassword": "Atualizar senha"
   }
 }

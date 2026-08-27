@@ -47,8 +47,7 @@ export const useAppointmentsStore = defineStore('appointments', () => {
       toast.success('Appointment created')
       return true
     } catch (e: unknown) {
-      const msg = (e as { response?: { data?: string } }).response?.data ?? 'Failed to create appointment'
-      toast.error(typeof msg === 'string' ? msg : 'Failed to create appointment')
+      toast.error(apiErrorMessage(e, 'Failed to create appointment'))
       return false
     }
   }
@@ -60,8 +59,7 @@ export const useAppointmentsStore = defineStore('appointments', () => {
       toast.success('Appointment updated')
       return true
     } catch (e: unknown) {
-      const msg = (e as { response?: { data?: string } }).response?.data ?? 'Failed to update appointment'
-      toast.error(typeof msg === 'string' ? msg : 'Failed to update appointment')
+      toast.error(apiErrorMessage(e, 'Failed to update appointment'))
       return false
     }
   }
@@ -73,8 +71,7 @@ export const useAppointmentsStore = defineStore('appointments', () => {
       toast.success('Appointment cancelled')
       return true
     } catch (e: unknown) {
-      const msg = (e as { response?: { data?: string } }).response?.data ?? 'Failed to cancel appointment'
-      toast.error(typeof msg === 'string' ? msg : 'Failed to cancel appointment')
+      toast.error(apiErrorMessage(e, 'Failed to cancel appointment'))
       return false
     }
   }
@@ -103,8 +100,7 @@ export const useAppointmentsStore = defineStore('appointments', () => {
       toast.success(`Delayed ${idList.length} appointment(s) by ${minutes} min`)
       return true
     } catch (e: unknown) {
-      const msg = (e as { response?: { data?: string } }).response?.data ?? 'Failed to delay appointments'
-      toast.error(typeof msg === 'string' ? msg : 'Failed to delay appointments')
+      toast.error(apiErrorMessage(e, 'Failed to delay appointments'))
       return false
     }
   }
@@ -116,8 +112,7 @@ export const useAppointmentsStore = defineStore('appointments', () => {
       toast.success(`Cancelled ${idList.length} appointment(s)`)
       return true
     } catch (e: unknown) {
-      const msg = (e as { response?: { data?: string } }).response?.data ?? 'Failed to cancel appointments'
-      toast.error(typeof msg === 'string' ? msg : 'Failed to cancel appointments')
+      toast.error(apiErrorMessage(e, 'Failed to cancel appointments'))
       return false
     }
   }

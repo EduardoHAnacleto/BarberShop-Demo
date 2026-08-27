@@ -18,8 +18,7 @@ async function handleSubmit(): Promise<void> {
     await api.auth.forgotPassword(email.value.trim())
     submitted.value = true
   } catch (err: unknown) {
-    const msg = (err as { response?: { data?: string } }).response?.data ?? t('common.somethingWentWrong')
-    toast.error(typeof msg === 'string' ? msg : t('common.somethingWentWrong'))
+    toast.error(apiErrorMessage(err, t('common.somethingWentWrong')))
   } finally {
     submitting.value = false
   }

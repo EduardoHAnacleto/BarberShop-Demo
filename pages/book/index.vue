@@ -158,8 +158,7 @@ async function fetchWorkersByService(serviceId: number): Promise<void> {
   try {
     workers.value = await api.workers.workersByService(serviceId)
   } catch (err: unknown) {
-    const msg = (err as { response?: { data?: string } }).response?.data ?? t('booking.failedToLoadWorkers')
-    toast.error(typeof msg === 'string' ? msg : t('booking.failedToLoadWorkers'))
+    toast.error(apiErrorMessage(err, t('booking.failedToLoadWorkers')))
   } finally {
     workersLoading.value = false
   }
@@ -214,8 +213,7 @@ async function loadAvailability(): Promise<void> {
     dayIsClosed.value = !result.isOpen
   } catch (err: unknown) {
     if (requestId !== availabilityRequestId) return
-    const msg = (err as { response?: { data?: string } }).response?.data ?? t('booking.failedToLoadAvailability')
-    toast.error(typeof msg === 'string' ? msg : t('booking.failedToLoadAvailability'))
+    toast.error(apiErrorMessage(err, t('booking.failedToLoadAvailability')))
     dayIsClosed.value = true
   } finally {
     // Only the newest request owns the loading flag, so an old response
@@ -263,8 +261,7 @@ async function handleJoinWaitlist(): Promise<void> {
     joinedWaitlistDates.value.add(`${selectedWorker.value.id}:${selectedDate.value}`)
     toast.success(t('booking.joinedWaitlist'))
   } catch (err: unknown) {
-    const msg = (err as { response?: { data?: string } }).response?.data ?? t('booking.couldNotJoinWaitlist')
-    toast.error(typeof msg === 'string' ? msg : t('booking.couldNotJoinWaitlist'))
+    toast.error(apiErrorMessage(err, t('booking.couldNotJoinWaitlist')))
   } finally {
     joiningWaitlist.value = false
   }
@@ -370,9 +367,7 @@ async function handleConfirm(
       },
     })
   } catch (err: unknown) {
-    const msg =
-      (err as { response?: { data?: string } }).response?.data ?? t('booking.bookingFailed')
-    toast.error(typeof msg === 'string' ? msg : t('booking.bookingFailed'))
+    toast.error(apiErrorMessage(err, t('booking.bookingFailed')))
   } finally {
     submitting.value = false
   }
@@ -393,8 +388,7 @@ onMounted(async () => {
   try {
     services.value = await api.services.all()
   } catch (err: unknown) {
-    const msg = (err as { response?: { data?: string } }).response?.data ?? t('booking.failedToLoadServices')
-    toast.error(typeof msg === 'string' ? msg : t('booking.failedToLoadServices'))
+    toast.error(apiErrorMessage(err, t('booking.failedToLoadServices')))
   } finally {
     servicesLoading.value = false
   }
