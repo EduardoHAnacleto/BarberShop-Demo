@@ -20,11 +20,11 @@ defineEmits<{ retry: [] }>()
 <template>
   <div v-if="message" class="card border-red-500/30 text-center py-8" role="alert">
     <p class="font-display text-lg text-primary">
-      {{ title ?? "Couldn't load this" }}
+      {{ title ?? $t('common.couldNotLoad') }}
     </p>
     <p class="text-secondary text-sm mt-1.5 max-w-md mx-auto">{{ message }}</p>
     <button type="button" class="btn-outline btn-sm mt-4" @click="$emit('retry')">
-      Try again
+      {{ $t('common.tryAgain') }}
     </button>
   </div>
 </template>

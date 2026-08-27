@@ -14,6 +14,7 @@ definePageMeta({ layout: 'default', middleware: 'auth' })
 
 const { api } = useApi()
 const toast = useToast()
+const { t } = useI18n()
 
 // Reactive "now" (refreshed every 60s) so an appointment crossing its start
 // time while the page is open moves from Upcoming to Past without a reload,
@@ -30,23 +31,23 @@ const changingPassword = ref(false)
 
 async function changePassword(): Promise<void> {
   if (passwordForm.next.length < MIN_PASSWORD_LENGTH) {
-    toast.error(`New password must be at least ${MIN_PASSWORD_LENGTH} characters`)
+    toast.error(t('myAccount.passwordTooShort', { min: MIN_PASSWORD_LENGTH }))
     return
   }
   if (passwordForm.next !== passwordForm.confirm) {
-    toast.error('New passwords do not match')
+    toast.error(t('myAccount.passwordsDoNotMatch'))
     return
   }
 
   changingPassword.value = true
   try {
     await api.auth.changePassword(passwordForm.current, passwordForm.next)
-    toast.success('Password changed. Please sign in again.')
+    toast.success(t('myAccount.passwordChanged'))
     // The server revoked every session; send the user back to login.
     await logout()
   } catch (err: unknown) {
-    const msg = (err as { response?: { data?: string } }).response?.data ?? 'Could not change password'
-    toast.error(typeof msg === 'string' ? msg : 'Could not change password')
+    const msg = (err as { response?: { data?: string } }).response?.data ?? t('myAccount.passwordChangeFailed')
+    toast.error(typeof msg === 'string' ? msg : t('myAccount.passwordChangeFailed'))
   } finally {
     changingPassword.value = false
   }
@@ -150,8 +151,8 @@ async function onRescheduleDateChange(): Promise<void> {
     rescheduleSlots.value = result.slots
   } catch (err: unknown) {
     if (requestId !== rescheduleRequestId) return
-    const msg = (err as { response?: { data?: string } }).response?.data ?? 'Failed to load availability'
-    toast.error(typeof msg === 'string' ? msg : 'Failed to load availability')
+    const msg = (err as { response?: { data?: string } }).response?.data ?? t('myAccount.availabilityFailed')
+    toast.error(typeof msg === 'string' ? msg : t('myAccount.availabilityFailed'))
   } finally {
     if (requestId === rescheduleRequestId) rescheduleLoading.value = false
   }
@@ -176,11 +177,11 @@ async function confirmReschedule(): Promise<void> {
     // Reflect the new time locally so the list re-sorts immediately.
     const local = appointments.value.find((a) => a.id === appt.id)
     if (local) local.scheduledFor = updated.scheduledFor
-    toast.success('Appointment rescheduled')
+    toast.success(t('myAccount.rescheduled'))
     closeReschedule()
   } catch (err: unknown) {
-    const msg = (err as { response?: { data?: string } }).response?.data ?? 'Could not reschedule'
-    toast.error(typeof msg === 'string' ? msg : 'Could not reschedule')
+    const msg = (err as { response?: { data?: string } }).response?.data ?? t('myAccount.rescheduleFailed')
+    toast.error(typeof msg === 'string' ? msg : t('myAccount.rescheduleFailed'))
   } finally {
     rescheduleSaving.value = false
   }
@@ -215,11 +216,11 @@ async function submitReview(): Promise<void> {
       comment: reviewForm.comment.trim(),
     })
     reviews.value.push(created)
-    toast.success('Thanks for your feedback!')
+    toast.success(t('myAccount.reviewThanks'))
     closeReview()
   } catch (err: unknown) {
-    const msg = (err as { response?: { data?: string } }).response?.data ?? 'Could not submit review'
-    toast.error(typeof msg === 'string' ? msg : 'Could not submit review')
+    const msg = (err as { response?: { data?: string } }).response?.data ?? t('myAccount.reviewFailed')
+    toast.error(typeof msg === 'string' ? msg : t('myAccount.reviewFailed'))
   } finally {
     submittingReview.value = false
   }
@@ -257,7 +258,7 @@ async function saveProfile(): Promise<void> {
     })
     customer.value = updated
     editMode.value = false
-    toast.success('Profile updated')
+    toast.success(t('myAccount.profileUpdated'))
   } catch (err: unknown) {
     const msg = (err as { response?: { data?: string } }).response?.data ?? 'Update failed'
     toast.error(typeof msg === 'string' ? msg : 'Update failed')
@@ -306,7 +307,7 @@ async function cancelAppointment(id: number): Promise<void> {
     // Update the local appointment status so the UI reacts immediately.
     const appt = appointments.value.find((a) => a.id === id)
     if (appt) appt.status = AppointmentStatus.Cancelled
-    toast.success('Appointment cancelled')
+    toast.success(t('myAccount.appointmentCancelled'))
   } catch (err: unknown) {
     const msg = (err as { response?: { data?: string } }).response?.data ?? 'Could not cancel appointment'
     toast.error(typeof msg === 'string' ? msg : 'Could not cancel appointment')
@@ -325,7 +326,7 @@ async function leaveWaitlist(id: number): Promise<void> {
   try {
     await api.waitlist.remove(id)
     waitlist.value = waitlist.value.filter((w) => w.id !== id)
-    toast.success('Removed from waitlist')
+    toast.success(t('myAccount.waitlistRemoved'))
   } catch (err: unknown) {
     const msg = (err as { response?: { data?: string } }).response?.data ?? 'Could not leave the waitlist'
     toast.error(typeof msg === 'string' ? msg : 'Could not leave the waitlist')
@@ -355,7 +356,7 @@ async function loadData(): Promise<void> {
     customer.value = cust
     appointments.value = appts
   } catch {
-    loadError.value = 'We could not load your profile. Check your connection and try again.'
+    loadError.value = t('myAccount.loadFailed')
   } finally {
     pageLoading.value = false
   }
@@ -393,8 +394,8 @@ onMounted(loadData)
     <div class="max-w-5xl mx-auto px-4 py-10 space-y-8">
       <!-- Page title. -->
       <div>
-        <h1 class="font-display text-3xl text-primary">My Account</h1>
-        <p class="text-secondary text-sm mt-1">Manage your profile and appointments.</p>
+        <h1 class="font-display text-3xl text-primary">{{ $t('myAccount.title') }}</h1>
+        <p class="text-secondary text-sm mt-1">{{ $t('myAccount.subtitle') }}</p>
       </div>
 
       <!-- Loading skeleton. -->
@@ -409,24 +410,24 @@ onMounted(loadData)
 
       <!-- No customer profile linked to this account. -->
       <div v-else-if="noProfile" class="card text-center py-12">
-        <p class="text-muted">No customer profile is linked to this account.</p>
-        <NuxtLink to="/book" class="btn-primary mt-4 inline-block">Book your first appointment</NuxtLink>
+        <p class="text-muted">{{ $t('myAccount.noProfile') }}</p>
+        <NuxtLink to="/book" class="btn-primary mt-4 inline-block">{{ $t('myAccount.bookFirst') }}</NuxtLink>
       </div>
 
       <template v-else-if="customer">
         <!-- ── Profile card ── -->
         <div class="card">
           <div class="flex items-center justify-between mb-4">
-            <h2 class="font-display text-xl text-primary">Profile</h2>
+            <h2 class="font-display text-xl text-primary">{{ $t('myAccount.profile') }}</h2>
             <button v-if="!editMode" type="button" class="btn-ghost text-sm" @click="openEdit">
-              Edit
+              {{ $t('myAccount.edit') }}
             </button>
           </div>
 
           <!-- ── Loyalty progress ── -->
           <div v-if="loyalty" class="mb-4 p-3 rounded-lg border border-gold-500/20 bg-gold-500/5">
             <div class="flex items-center justify-between text-sm">
-              <span class="text-secondary">Loyalty progress</span>
+              <span class="text-secondary">{{ $t('myAccount.loyaltyProgress') }}</span>
               <span class="font-mono text-xs text-muted">{{ loyalty.completedVisits }} completed visits</span>
             </div>
             <div class="mt-2 h-2 rounded-full bg-raised overflow-hidden">
@@ -436,25 +437,25 @@ onMounted(loadData)
               />
             </div>
             <p v-if="loyalty.rewardReady" class="mt-2 text-sm text-gold-400 font-medium">
-              Reward ready! Ask your barber about your free visit.
+              {{ $t('myAccount.rewardReady') }}
             </p>
             <p v-else class="mt-2 text-xs text-muted">
-              {{ loyalty.visitsUntilReward }} more visit{{ loyalty.visitsUntilReward === 1 ? '' : 's' }} until your next reward.
+              {{ $t('myAccount.visitsUntilReward', { count: loyalty.visitsUntilReward }, loyalty.visitsUntilReward) }}
             </p>
           </div>
 
           <!-- View mode. -->
           <dl v-if="!editMode" class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
             <div>
-              <dt class="text-muted font-mono text-xs uppercase tracking-wider">Name</dt>
+              <dt class="text-muted font-mono text-xs uppercase tracking-wider">{{ $t('myAccount.name') }}</dt>
               <dd class="text-primary mt-0.5">{{ customer.name }}</dd>
             </div>
             <div>
-              <dt class="text-muted font-mono text-xs uppercase tracking-wider">Email</dt>
+              <dt class="text-muted font-mono text-xs uppercase tracking-wider">{{ $t('myAccount.email') }}</dt>
               <dd class="text-primary mt-0.5">{{ customer.email }}</dd>
             </div>
             <div>
-              <dt class="text-muted font-mono text-xs uppercase tracking-wider">Phone</dt>
+              <dt class="text-muted font-mono text-xs uppercase tracking-wider">{{ $t('myAccount.phone') }}</dt>
               <dd class="text-primary mt-0.5">{{ customer.phoneNumber || '—' }}</dd>
             </div>
           </dl>
@@ -463,15 +464,15 @@ onMounted(loadData)
           <form v-else class="space-y-4" @submit.prevent="saveProfile">
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label class="label" for="edit-name">Full Name</label>
+                <label class="label" for="edit-name">{{ $t('myAccount.fullName') }}</label>
                 <input id="edit-name" v-model="editForm.name" type="text" required autocomplete="name" class="input w-full">
               </div>
               <div>
-                <label class="label" for="edit-email">Email</label>
+                <label class="label" for="edit-email">{{ $t('myAccount.email') }}</label>
                 <input id="edit-email" v-model="editForm.email" type="email" required autocomplete="email" class="input w-full">
               </div>
               <div>
-                <label class="label" for="edit-phone">Phone</label>
+                <label class="label" for="edit-phone">{{ $t('myAccount.phone') }}</label>
                 <input id="edit-phone" v-model="editForm.phoneNumber" type="tel" autocomplete="tel" class="input w-full">
               </div>
             </div>
@@ -479,7 +480,7 @@ onMounted(loadData)
               <button type="submit" class="btn-primary" :disabled="saving">
                 {{ saving ? 'Saving…' : 'Save changes' }}
               </button>
-              <button type="button" class="btn-ghost" @click="cancelEdit">Cancel</button>
+              <button type="button" class="btn-ghost" @click="cancelEdit">{{ $t('common.cancel') }}</button>
             </div>
           </form>
 
@@ -491,27 +492,27 @@ onMounted(loadData)
               class="btn-ghost text-sm"
               @click="showPasswordForm = true"
             >
-              Change password
+              {{ $t('myAccount.changePassword') }}
             </button>
 
             <form v-else class="space-y-3 max-w-sm" @submit.prevent="changePassword">
               <div>
-                <label class="label" for="pw-current">Current password</label>
+                <label class="label" for="pw-current">{{ $t('myAccount.currentPassword') }}</label>
                 <input id="pw-current" v-model="passwordForm.current" type="password" required autocomplete="current-password" class="input w-full">
               </div>
               <div>
-                <label class="label" for="pw-next">New password</label>
+                <label class="label" for="pw-next">{{ $t('myAccount.newPassword') }}</label>
                 <input id="pw-next" v-model="passwordForm.next" type="password" required autocomplete="new-password" class="input w-full">
               </div>
               <div>
-                <label class="label" for="pw-confirm">Confirm new password</label>
+                <label class="label" for="pw-confirm">{{ $t('myAccount.confirmNewPassword') }}</label>
                 <input id="pw-confirm" v-model="passwordForm.confirm" type="password" required autocomplete="new-password" class="input w-full">
               </div>
               <div class="flex gap-3">
                 <button type="submit" class="btn-primary" :disabled="changingPassword">
                   {{ changingPassword ? 'Changing…' : 'Update password' }}
                 </button>
-                <button type="button" class="btn-ghost" @click="showPasswordForm = false">Cancel</button>
+                <button type="button" class="btn-ghost" @click="showPasswordForm = false">{{ $t('common.cancel') }}</button>
               </div>
             </form>
           </div>
@@ -519,7 +520,7 @@ onMounted(loadData)
 
         <!-- ── My waitlist ── -->
         <div v-if="waitlist.length > 0" class="card">
-          <h2 class="font-display text-xl text-primary mb-4">My Waitlist</h2>
+          <h2 class="font-display text-xl text-primary mb-4">{{ $t('myAccount.myWaitlist') }}</h2>
           <ul class="space-y-3">
             <li
               v-for="entry in waitlist"
@@ -549,17 +550,17 @@ onMounted(loadData)
         <div class="space-y-4">
           <!-- Filter bar header row. -->
           <div class="flex flex-wrap items-center justify-between gap-4">
-            <h2 class="font-display text-xl text-primary">Appointments</h2>
+            <h2 class="font-display text-xl text-primary">{{ $t('myAccount.appointments') }}</h2>
             <SharedDateRangeFilter v-model="filter" />
           </div>
 
           <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <!-- Left: upcoming and ongoing. -->
           <div>
-            <h3 class="font-display text-lg text-primary mb-3">Upcoming & Ongoing</h3>
+            <h3 class="font-display text-lg text-primary mb-3">{{ $t('myAccount.upcomingAndOngoing') }}</h3>
             <p v-if="activeAppointments.length === 0" class="text-muted text-sm py-4">
-              No upcoming appointments.
-              <NuxtLink to="/book" class="text-gold-400 hover:underline ml-1">Book one now →</NuxtLink>
+              {{ $t('myAccount.noUpcoming') }}
+              <NuxtLink to="/book" class="text-gold-400 hover:underline ml-1">{{ $t('myAccount.bookOneNow') }}</NuxtLink>
             </p>
             <div v-else class="space-y-3">
               <ClientAppointmentCard
@@ -576,7 +577,7 @@ onMounted(loadData)
                     class="text-xs py-1 px-3 rounded text-gold-400 hover:text-gold-300"
                     @click="openReschedule(appt)"
                   >
-                    Reschedule
+                    {{ $t('myAccount.reschedule') }}
                   </button>
                 </template>
               </ClientAppointmentCard>
@@ -585,9 +586,9 @@ onMounted(loadData)
 
           <!-- Right: past appointments. -->
           <div>
-            <h3 class="font-display text-lg text-primary mb-3">Past Appointments</h3>
+            <h3 class="font-display text-lg text-primary mb-3">{{ $t('myAccount.pastAppointments') }}</h3>
             <p v-if="pastAppointments.length === 0" class="text-muted text-sm py-4">
-              No past appointments yet.
+              {{ $t('myAccount.noPast') }}
             </p>
             <div v-else class="space-y-3">
               <ClientAppointmentCard
@@ -609,7 +610,7 @@ onMounted(loadData)
                     class="text-xs py-1 px-3 rounded text-gold-400 hover:text-gold-300"
                     @click="openReview(appt)"
                   >
-                    Leave a review
+                    {{ $t('myAccount.leaveReview') }}
                   </button>
                 </template>
               </ClientAppointmentCard>
@@ -623,7 +624,7 @@ onMounted(loadData)
     <!-- ── Reschedule modal ── -->
     <UiModal
       :model-value="reschedulingAppt !== null"
-      title="Reschedule appointment"
+      :title="$t('myAccount.rescheduleAppointment')"
       size="sm"
       @update:model-value="(v) => { if (!v) closeReschedule() }"
     >
@@ -634,7 +635,7 @@ onMounted(loadData)
 
         <!-- New date. -->
         <div>
-          <label class="label" for="reschedule-date">New date</label>
+          <label class="label" for="reschedule-date">{{ $t('myAccount.newDate') }}</label>
           <input
             id="reschedule-date"
             v-model="rescheduleDate"
@@ -647,12 +648,12 @@ onMounted(loadData)
         </div>
 
         <!-- Available slots. -->
-        <div v-if="rescheduleLoading" class="text-muted text-sm">Loading availability…</div>
+        <div v-if="rescheduleLoading" class="text-muted text-sm">{{ $t('myAccount.loadingAvailability') }}</div>
         <div v-else-if="rescheduleDate && rescheduleSlots.length === 0" class="text-muted text-sm">
-          No available times on this day.
+          {{ $t('myAccount.noTimesAvailable') }}
         </div>
         <div v-else-if="rescheduleSlots.length > 0">
-          <span class="label">New time</span>
+          <span class="label">{{ $t('myAccount.newTime') }}</span>
           <div class="grid grid-cols-4 gap-2 mt-1">
             <button
               v-for="slot in rescheduleSlots"
@@ -671,7 +672,7 @@ onMounted(loadData)
       </div>
 
       <template #footer>
-        <button type="button" class="btn-ghost" @click="closeReschedule">Cancel</button>
+        <button type="button" class="btn-ghost" @click="closeReschedule">{{ $t('common.cancel') }}</button>
         <button
           type="button"
           class="btn-primary"
@@ -686,7 +687,7 @@ onMounted(loadData)
     <!-- ── Leave a review modal ── -->
     <UiModal
       :model-value="reviewingAppt !== null"
-      title="Leave a review"
+      :title="$t('myAccount.leaveReview')"
       size="sm"
       @update:model-value="(v) => { if (!v) closeReview() }"
     >
@@ -697,8 +698,8 @@ onMounted(loadData)
 
         <!-- Star picker. -->
         <div>
-          <span class="label">Rating</span>
-          <div class="flex gap-1 mt-1" role="radiogroup" aria-label="Rating">
+          <span class="label">{{ $t('myAccount.rating') }}</span>
+          <div class="flex gap-1 mt-1" role="radiogroup" :aria-label="$t('myAccount.rating')">
             <button
               v-for="n in 5"
               :key="n"
@@ -706,7 +707,7 @@ onMounted(loadData)
               class="text-2xl leading-none transition-colors"
               :class="n <= reviewForm.rating ? 'text-gold-400' : 'text-muted hover:text-gold-500/50'"
               :aria-pressed="n <= reviewForm.rating"
-              :aria-label="`${n} star${n === 1 ? '' : 's'}`"
+              :aria-label="$t('myAccount.starsAria', { count: n }, n)"
               @click="reviewForm.rating = n"
             >★</button>
           </div>
@@ -714,20 +715,20 @@ onMounted(loadData)
 
         <!-- Comment. -->
         <div>
-          <label class="label" for="review-comment">Comment (optional)</label>
+          <label class="label" for="review-comment">{{ $t('myAccount.commentOptional') }}</label>
           <textarea
             id="review-comment"
             v-model="reviewForm.comment"
             rows="3"
             maxlength="1000"
             class="input w-full"
-            placeholder="How was your visit?"
+            :placeholder="$t('myAccount.howWasVisit')"
           />
         </div>
       </div>
 
       <template #footer>
-        <button type="button" class="btn-ghost" @click="closeReview">Cancel</button>
+        <button type="button" class="btn-ghost" @click="closeReview">{{ $t('common.cancel') }}</button>
         <button
           type="button"
           class="btn-primary"

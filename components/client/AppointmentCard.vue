@@ -5,6 +5,8 @@ import type { Appointment } from '~/types'
 import { AppointmentStatus } from '~/types'
 import dayjs from 'dayjs'
 
+const { t } = useI18n()
+
 defineProps<{
   // The appointment to display.
   appointment: Appointment
@@ -24,14 +26,14 @@ function fmtDateTime(iso: string): string {
   return dayjs(iso).format('MMM DD, YYYY [at] HH:mm')
 }
 
-// Maps a numeric status to the badge CSS class and human-readable label.
+// Maps a numeric status to the badge CSS class and localised label.
 function statusBadge(status: AppointmentStatus): { cls: string; label: string } {
   switch (status) {
-    case AppointmentStatus.Scheduled: return { cls: 'badge-blue', label: 'Scheduled' }
-    case AppointmentStatus.OnGoing:   return { cls: 'badge-yellow', label: 'On Going' }
-    case AppointmentStatus.Completed: return { cls: 'badge-green', label: 'Completed' }
-    case AppointmentStatus.Cancelled: return { cls: 'badge-gray', label: 'Cancelled' }
-    default:                          return { cls: 'badge-red', label: 'Deleted' }
+    case AppointmentStatus.Scheduled: return { cls: 'badge-blue', label: t('appointmentStatus.scheduled') }
+    case AppointmentStatus.OnGoing:   return { cls: 'badge-yellow', label: t('appointmentStatus.onGoing') }
+    case AppointmentStatus.Completed: return { cls: 'badge-green', label: t('appointmentStatus.completed') }
+    case AppointmentStatus.Cancelled: return { cls: 'badge-gray', label: t('appointmentStatus.cancelled') }
+    default:                          return { cls: 'badge-red', label: t('appointmentStatus.deleted') }
   }
 }
 </script>
@@ -42,7 +44,7 @@ function statusBadge(status: AppointmentStatus): { cls: string; label: string } 
     <div class="flex items-start justify-between gap-2">
       <div>
         <p class="text-primary font-medium">{{ appointment.serviceName }}</p>
-        <p class="text-secondary text-sm">with {{ appointment.workerName }}</p>
+        <p class="text-secondary text-sm">{{ $t('appointmentCard.withWorker', { worker: appointment.workerName }) }}</p>
       </div>
       <span class="badge shrink-0" :class="statusBadge(appointment.status).cls">
         {{ statusBadge(appointment.status).label }}
@@ -60,7 +62,7 @@ function statusBadge(status: AppointmentStatus): { cls: string; label: string } 
       :disabled="cancelling"
       @click="emit('cancel', appointment.id)"
     >
-      {{ cancelling ? 'Cancelling…' : 'Cancel appointment' }}
+      {{ cancelling ? $t('appointmentCard.cancelling') : $t('appointmentCard.cancelAppointment') }}
     </button>
 
     <!-- Optional action bar (e.g. worker start/complete/no-show buttons). -->
