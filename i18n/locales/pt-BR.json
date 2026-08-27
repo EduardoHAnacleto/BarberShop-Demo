@@ -241,7 +241,8 @@
     "onGoing": "Em andamento",
     "completed": "Concluído",
     "cancelled": "Cancelado",
-    "deleted": "Excluído"
+    "deleted": "Excluído",
+    "unknown": "Desconhecido"
   },
   "appointmentCard": {
     "withWorker": "com {worker}",

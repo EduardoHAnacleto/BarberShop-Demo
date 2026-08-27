@@ -241,7 +241,8 @@
     "onGoing": "On Going",
     "completed": "Completed",
     "cancelled": "Cancelled",
-    "deleted": "Deleted"
+    "deleted": "Deleted",
+    "unknown": "Unknown"
   },
   "appointmentCard": {
     "withWorker": "with {worker}",

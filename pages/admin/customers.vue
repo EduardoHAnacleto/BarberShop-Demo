@@ -38,45 +38,29 @@ function exportCsv(): void {
   downloadCsv(`customers-${dayjs().format('YYYY-MM-DD')}.csv`, csv)
 }
 
-// ── Sort state ─────────────────────────────────────────────────────────────
-
+// ── Sort + pagination ──────────────────────────────────────────────────────
+//
+// Ordering state, the page reset and "Load more" all come from the shared
+// composable; only the comparators are specific to this table.
 type CustomerSortKey = 'name' | 'dob'
 
-const sortKey = ref<CustomerSortKey>('name')
-const sortDir = ref<'asc' | 'desc'>('asc')
-
-function toggleSort(key: CustomerSortKey): void {
-  if (sortKey.value === key) sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc'
-  else { sortKey.value = key; sortDir.value = 'asc' }
-}
-
-const sorted = computed(() => {
-  const d = sortDir.value === 'asc' ? 1 : -1
-  return [...filtered.value].sort((a, b) => {
-    switch (sortKey.value) {
-      case 'name': return d * a.name.localeCompare(b.name)
-      case 'dob': {
-        // Null dates always go last regardless of direction.
+const { sortKey, sortDir, toggleSort, sorted, paginated, loadMore } =
+  useSortableList<Customer, CustomerSortKey>(filtered, {
+    defaultKey: 'name',
+    pageSize: 20,
+    comparators: {
+      name: (a, b, d) => d * a.name.localeCompare(b.name),
+      // Null dates always go last, whichever way the column is sorted — which
+      // is why the direction is applied inside the comparator rather than to
+      // its result.
+      dob: (a, b, d) => {
         if (!a.dateOfBirth && !b.dateOfBirth) return 0
         if (!a.dateOfBirth) return 1
         if (!b.dateOfBirth) return -1
         return d * (new Date(a.dateOfBirth).getTime() - new Date(b.dateOfBirth).getTime())
-      }
-      default: return 0
-    }
+      },
+    },
   })
-})
-
-// ── Pagination ─────────────────────────────────────────────────────────────
-
-const pageSize = ref(20)
-
-// Reset to first page whenever filter or sort changes.
-watch([searchQuery, sortKey, sortDir], () => { pageSize.value = 20 })
-
-const paginated = computed(() => sorted.value.slice(0, pageSize.value))
-
-function loadMore(): void { pageSize.value += 20 }
 
 // ── Create / Edit modal ────────────────────────────────────────────────────
 

@@ -2,7 +2,7 @@
 // Admin dashboard. KPI cards, shop status badge, two charts and two tables.
 // See sprint plan S4.2 for the full spec.
 import dayjs from 'dayjs'
-import type { Appointment, ReportsSummary } from '~/types'
+import type { ReportsSummary } from '~/types'
 import { zonedNowWallClock } from '~/utils/localDate'
 
 const { api } = useApi()
@@ -88,23 +88,6 @@ function fmtTime(iso: string): string {
 
 function fmtDate(iso: string): string {
   return dayjs(iso).format('MMM DD, YYYY')
-}
-
-// Maps a numeric status to its badge + label, mirroring StatusBadge but inline
-// so the dashboard renders without an extra component round-trip.
-function statusBadge(status: Appointment['status']): { cls: string; label: string } {
-  switch (status) {
-    case 0:
-      return { cls: 'badge-blue', label: 'Scheduled' }
-    case 1:
-      return { cls: 'badge-yellow', label: 'On Going' }
-    case 2:
-      return { cls: 'badge-green', label: 'Completed' }
-    case 3:
-      return { cls: 'badge-gray', label: 'Cancelled' }
-    default:
-      return { cls: 'badge-red', label: 'Deleted' }
-  }
 }
 
 // ── Lifecycle ──────────────────────────────────────────────────────────────
@@ -283,7 +266,7 @@ onMounted(() => {
               <td class="text-primary">{{ a.customerName }}</td>
               <td class="text-secondary">{{ a.workerName }}</td>
               <td class="text-secondary">{{ a.serviceName }}</td>
-              <td><span class="badge" :class="statusBadge(a.status).cls">{{ statusBadge(a.status).label }}</span></td>
+              <td><AppointmentsStatusBadge :status="a.status" /></td>
             </tr>
           </tbody>
         </table>
@@ -311,7 +294,7 @@ onMounted(() => {
               <td class="text-primary">{{ a.customerName }}</td>
               <td class="text-secondary">{{ a.serviceName }}</td>
               <td class="text-secondary font-mono text-sm">{{ fmtDate(a.createdAt) }}</td>
-              <td><span class="badge" :class="statusBadge(a.status).cls">{{ statusBadge(a.status).label }}</span></td>
+              <td><AppointmentsStatusBadge :status="a.status" /></td>
             </tr>
           </tbody>
         </table>
