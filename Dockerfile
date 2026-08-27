@@ -8,7 +8,11 @@ FROM node:22-alpine AS build
 WORKDIR /app
 
 COPY package*.json ./
-RUN npm install
+# `npm ci` (not `npm install`) so the build is reproducible: it installs exactly
+# what package-lock.json pins and fails if the lock and package.json disagree.
+# With `npm install`, two builds of the same commit could resolve different
+# transitive versions and a broken upstream patch release would ship unreviewed.
+RUN npm ci
 
 ARG NUXT_PUBLIC_API_BASE=http://api:8080
 ARG NUXT_PUBLIC_GOOGLE_CLIENT_ID=
@@ -47,7 +51,12 @@ ENV NODE_ENV=production
 ENV PORT=3000
 ENV HOST=0.0.0.0
 
-COPY --from=build /app/.output ./.output
+COPY --from=build --chown=node:node /app/.output ./.output
+
+# Drop root. The node image ships an unprivileged `node` user; without this the
+# server process runs as uid 0 inside the container, so any RCE in the Node
+# process starts with root in that namespace.
+USER node
 
 EXPOSE 3000
 
