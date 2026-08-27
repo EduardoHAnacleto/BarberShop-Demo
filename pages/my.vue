@@ -440,7 +440,17 @@ onMounted(loadData)
             </p>
           </div>
 
-          <!-- View mode. -->
+          <!--
+            View mode / edit mode.
+
+            The two comments that used to sit between these branches were moved
+            inside them: a comment node between a v-if and its v-else leaves a
+            stray placeholder that Vue's patch walks with nextSibling, and
+            toggling back out of edit mode threw
+            "Cannot read properties of null (reading 'nextSibling')", wiping
+            both branches. Harmless-looking, and it removed the whole profile
+            body after a successful save.
+          -->
           <dl v-if="!editMode" class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
             <div>
               <dt class="text-muted font-mono text-xs uppercase tracking-wider">{{ $t('myAccount.name') }}</dt>
@@ -455,8 +465,6 @@ onMounted(loadData)
               <dd class="text-primary mt-0.5">{{ customer.phoneNumber || '—' }}</dd>
             </div>
           </dl>
-
-          <!-- Edit mode. -->
           <form v-else class="space-y-4" @submit.prevent="saveProfile">
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
