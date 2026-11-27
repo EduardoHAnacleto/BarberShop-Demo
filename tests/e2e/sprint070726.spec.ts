@@ -142,6 +142,13 @@ test.describe('sprint §5.9 — command palette', () => {
     await loginVia(page, '/login', ADMIN)
     await expect(page).toHaveURL('/admin')
 
+    // /admin is ssr:false, so the URL changes before the client has hydrated.
+    // The palette listens through useMagicKeys inside a layout component, and
+    // a Ctrl+K sent before that listener exists is simply lost — which is why
+    // this test failed intermittently and then, once build timings shifted,
+    // every run. Wait for the admin shell to be interactive first.
+    await expect(page.getByTestId('admin-sidebar')).toBeVisible()
+
     await page.keyboard.press('Control+k')
     const input = page.getByPlaceholder('Jump to…')
     await expect(input).toBeVisible()
