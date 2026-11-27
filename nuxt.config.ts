@@ -284,12 +284,25 @@ export default defineNuxtConfig({
             expiration: { maxEntries: 50, maxAgeSeconds: 60 * 60 * 24 * 30 },
           },
         },
-        // Services and workers lists: stale-while-revalidate, 5-minute TTL.
+        // Services and workers lists. NetworkFirst, not StaleWhileRevalidate:
+        // SWR answers from cache and refreshes behind the request, so the
+        // admin tables showed the list as it was up to five minutes ago. An
+        // operator would create a service, get the success toast, and not see
+        // the row — the write had landed, the view was serving a stale copy.
+        //
+        // The review looked at caching these two routes and cleared them, but
+        // on authorization grounds (both are AllowAnonymous and do not vary by
+        // role). Staleness after a write was never the question asked.
+        //
+        // NetworkFirst keeps the offline benefit for the booking flow — the
+        // cache still answers when the network does not — while anyone online
+        // sees what they just did.
         {
           urlPattern: /\/api\/(services|workers)\/all/i,
-          handler: 'StaleWhileRevalidate',
+          handler: 'NetworkFirst',
           options: {
             cacheName: 'api-static',
+            networkTimeoutSeconds: 3,
             expiration: { maxAgeSeconds: 60 * 5 },
           },
         },
