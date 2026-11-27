@@ -490,8 +490,18 @@ test.describe('sprint §5.3 — worker schedules', () => {
       expect(slots).not.toContain('17:30')
 
       // Revert — the row goes back to "Shop default" and the full grid returns.
+      // Reverting is guarded by a confirm dialog, added during the review
+      // because the button sits about 8px from Save. The test clicked the row
+      // button and stopped there, so the dialog stayed open, nothing was sent,
+      // and the failure read as the row refusing to go back.
       await mondayRow.getByRole('button', { name: 'Revert' }).click()
-      await expect(page.locator('.toast').first()).toBeVisible()
+      const confirmRevert = page.getByRole('dialog')
+      await expect(confirmRevert.getByRole('heading', { name: /revert to shop default/i })).toBeVisible()
+      await confirmRevert.getByRole('button', { name: 'Revert' }).click()
+
+      // Matched by text: an earlier toast from the save is still on screen,
+      // so .first() would assert against that one and prove nothing.
+      await expect(page.locator('.toast').filter({ hasText: /reverted|shop default/i })).toBeVisible()
       await expect(mondayRow.getByText('Shop default')).toBeVisible()
     } finally {
       // Safety net in case the UI revert step above didn't run to completion.
