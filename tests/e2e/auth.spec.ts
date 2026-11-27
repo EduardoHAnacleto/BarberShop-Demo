@@ -1,15 +1,14 @@
 // E2E tests for the authentication flow.
-// Precondition: API running at http://localhost:8080 with seed user
-//   admin@barbershop.com / Admin@123
+// Precondition: API running at http://localhost:8080 with the seeded admin.
 //
-// WARNING: The lockout test (last describe block) makes 5 failed login attempts
-// against the admin account, which may lock it for the default lockout window.
-// Run it in an isolated or resettable environment if possible.
-import { test, expect } from '@playwright/test'
+// The lockout test used to burn five failed logins against that shared admin
+// and leave it locked for every spec that ran afterwards — the single largest
+// source of cascading failures in this suite. It now locks a throwaway account
+// it creates and deletes itself.
+import { test, expect, ADMIN } from './fixtures'
 
-// Credentials from the API seed data.
-const ADMIN_EMAIL = 'admin@barbershop.com'
-const ADMIN_PASSWORD = 'Admin@123'
+const ADMIN_EMAIL = ADMIN.email
+const ADMIN_PASSWORD = ADMIN.password
 
 // ── Shared helper ─────────────────────────────────────────────────────────────
 
@@ -139,12 +138,17 @@ test.describe('auth — role-based redirect', () => {
 // ── Lockout test — potentially destructive ────────────────────────────────────
 
 test.describe('auth — account lockout', () => {
-  test('5 failed login attempts trigger an account-locked message', async ({ page }) => {
+  test('5 failed login attempts trigger an account-locked message', async ({ page, api }) => {
+    // Its own account, created and deleted by this test. Locking the shared
+    // admin here is what used to break every admin spec scheduled after it,
+    // with a failure message that pointed nowhere near the cause.
+    const victim = await api.lockoutUser()
+
     await page.goto('/login')
 
     // Make 5 consecutive failed login attempts to trigger the lockout threshold.
     for (let i = 0; i < 5; i++) {
-      await page.fill('#email', ADMIN_EMAIL)
+      await page.fill('#email', victim.email)
       await page.fill('#password', 'WrongPassword!99')
       await page.click('button[type="submit"]')
 
@@ -153,11 +157,14 @@ test.describe('auth — account lockout', () => {
     }
 
     // The next attempt (6th) should return the lockout message.
-    await page.fill('#email', ADMIN_EMAIL)
+    await page.fill('#email', victim.email)
     await page.fill('#password', 'WrongPassword!99')
     await page.click('button[type="submit"]')
 
-    // The toast message must mention that the account is locked.
-    await expect(page.locator('.toast').first()).toContainText(/locked/i)
+    // Match the lockout toast wherever it lands in the stack. Toasts linger
+    // for several seconds and these attempts are faster than that, so by the
+    // sixth there are several on screen and .first() is the oldest — it still
+    // read "Invalid credentials" from attempt one.
+    await expect(page.locator('.toast').filter({ hasText: /locked/i })).toBeVisible()
   })
 })

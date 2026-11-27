@@ -1,62 +1,70 @@
 // E2E tests for /admin/customers.
-// Precondition: API running, admin logged in.
-import { test, expect } from '@playwright/test'
+//
+// Edits and deletes act on a customer this spec created, located by name.
+// Driving `.first()` meant the delete test removed a seeded customer — real
+// data other specs then expected to find — and the edit test renamed whoever
+// happened to sort first, so running the suite twice did not do the same
+// thing twice.
+import { test, expect, uniqueSuffix } from './fixtures'
 
-const ADMIN_EMAIL = 'admin@barbershop.com'
-const ADMIN_PASSWORD = 'Admin@123'
-
-test.beforeEach(async ({ page }) => {
-  await page.goto('/login')
-  await page.fill('#email', ADMIN_EMAIL)
-  await page.fill('#password', ADMIN_PASSWORD)
-  await page.click('button[type="submit"]')
-  await expect(page).toHaveURL('/admin')
-  await page.goto('/admin/customers')
-  await page.waitForSelector('table')
+test.beforeEach(async ({ adminPage }) => {
+  await adminPage.goto('/admin/customers')
+  await adminPage.waitForSelector('table')
 })
 
+const rowFor = (page: import('@playwright/test').Page, name: string) =>
+  page.locator('tbody tr').filter({ hasText: name })
+
 test.describe('customers page', () => {
-  test('creates a customer and it appears in the table', async ({ page }) => {
-    await page.click('button:has-text("New customer")')
-    await page.waitForSelector('#customer-name')
+  test('creates a customer and it appears in the table', async ({ adminPage, api }) => {
+    const unique = `Cust ${uniqueSuffix()}`
+    api.trackUiCreated('/api/customers', unique)
 
-    const unique = `Customer ${Date.now()}`
-    await page.fill('#customer-name', unique)
-    await page.fill('#customer-email', `c_${Date.now()}@test.com`)
-    await page.fill('#customer-phone', '555-1234')
+    await adminPage.click('button:has-text("New customer")')
+    await adminPage.waitForSelector('#customer-name')
 
-    await page.click('button:has-text("Save")')
+    await adminPage.fill('#customer-name', unique)
+    await adminPage.fill('#customer-email', `c_${uniqueSuffix()}@test.com`)
+    await adminPage.fill('#customer-phone', '555-1234')
 
-    await expect(page.locator('.toast').first()).toBeVisible()
-    await expect(page.locator('table')).toContainText(unique)
+    await adminPage.click('button:has-text("Save")')
+
+    await expect(adminPage.locator('.toast').filter({ hasText: /created/i })).toBeVisible()
+    await expect(rowFor(adminPage, unique)).toBeVisible()
   })
 
-  test('edits a customer name and change appears in the table', async ({ page }) => {
-    await page.locator('button[aria-label="Edit customer"]').first().click()
-    await page.waitForSelector('#customer-name')
+  test('edits a customer name and change appears in the table', async ({ adminPage, api }) => {
+    const customer = await api.customer()
+    await adminPage.reload()
 
-    const newName = `Edited ${Date.now()}`
-    await page.fill('#customer-name', newName)
-    await page.click('button:has-text("Save")')
+    const newName = `Edited ${uniqueSuffix()}`
+    api.trackUiCreated('/api/customers', newName)
 
-    await expect(page.locator('.toast').first()).toBeVisible()
-    await expect(page.locator('table')).toContainText(newName)
+    await rowFor(adminPage, customer.name).getByRole('button', { name: 'Edit customer' }).click()
+    await adminPage.waitForSelector('#customer-name')
+
+    await adminPage.fill('#customer-name', newName)
+    await adminPage.click('button:has-text("Save")')
+
+    await expect(adminPage.locator('.toast').filter({ hasText: /updated/i })).toBeVisible()
+    await expect(rowFor(adminPage, newName)).toBeVisible()
+    await expect(rowFor(adminPage, customer.name)).toHaveCount(0)
   })
 
-  test('deletes a customer via the trash icon', async ({ page }) => {
-    const firstName = await page.locator('tbody tr').first().locator('td').first().textContent()
+  test('deletes a customer via the trash icon', async ({ adminPage, api }) => {
+    const customer = await api.customer()
+    await adminPage.reload()
 
-    await page.locator('button[aria-label="Remove customer"]').first().click()
-    // Target the dialog title by role: a bare text= also matches the body
-    // ("Remove Customer 1795…?"), and Playwright's strict mode rejects a
-    // locator that resolves to two elements. Which it does or not depends on
-    // the row's name, so the plain selector fails only for some data.
-    await expect(page.getByRole('heading', { name: 'Remove customer' })).toBeVisible()
-    await page.click('button:has-text("Remove")')
+    const row = rowFor(adminPage, customer.name)
+    await expect(row).toBeVisible()
+    await row.getByRole('button', { name: 'Remove customer' }).click()
 
-    await expect(page.locator('.toast').first()).toBeVisible()
-    if (firstName?.trim()) {
-      await expect(page.locator('table')).not.toContainText(firstName.trim())
-    }
+    // Match the dialog title by role: a bare text= also matches the body
+    // ("Remove Cust 1795…?"), and strict mode rejects two matches.
+    await expect(adminPage.getByRole('heading', { name: 'Remove customer' })).toBeVisible()
+    await adminPage.getByRole('dialog').getByRole('button', { name: 'Remove' }).click()
+
+    await expect(adminPage.locator('.toast').filter({ hasText: /removed/i })).toBeVisible()
+    await expect(row).toHaveCount(0)
   })
 })

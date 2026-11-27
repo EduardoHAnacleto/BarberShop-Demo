@@ -1,7 +1,7 @@
 // Responsive layout tests across 4 viewport widths.
 // Verifies sidebar visibility, hamburger button, horizontal overflow,
 // and dashboard grid columns at mobile / tablet / desktop / wide.
-import { test, expect } from '@playwright/test'
+import { test, expect } from './fixtures'
 
 /**
  * KPI cards on the admin dashboard, as direct children of their own grid.
@@ -20,7 +20,7 @@ const kpiCards = (page: import('@playwright/test').Page) =>
 test.describe('mobile (375px)', () => {
   test.use({ viewport: { width: 375, height: 812 } })
 
-  test.beforeEach(async ({ page }) => {
+  test.beforeEach(async ({ adminPage: page }) => {
     await page.goto('/login')
     await page.fill('input[type="email"]', 'admin@barbershop.com')
     await page.fill('input[type="password"]', 'Admin@123')
@@ -75,7 +75,7 @@ test.describe('mobile (375px)', () => {
 test.describe('tablet (768px)', () => {
   test.use({ viewport: { width: 768, height: 1024 } })
 
-  test.beforeEach(async ({ page }) => {
+  test.beforeEach(async ({ adminPage: page }) => {
     await page.goto('/login')
     await page.fill('input[type="email"]', 'admin@barbershop.com')
     await page.fill('input[type="password"]', 'Admin@123')
@@ -107,7 +107,7 @@ test.describe('tablet (768px)', () => {
 test.describe('desktop (1280px)', () => {
   test.use({ viewport: { width: 1280, height: 800 } })
 
-  test.beforeEach(async ({ page }) => {
+  test.beforeEach(async ({ adminPage: page }) => {
     await page.goto('/login')
     await page.fill('input[type="email"]', 'admin@barbershop.com')
     await page.fill('input[type="password"]', 'Admin@123')
@@ -143,7 +143,7 @@ test.describe('desktop (1280px)', () => {
 test.describe('wide (1920px)', () => {
   test.use({ viewport: { width: 1920, height: 1080 } })
 
-  test.beforeEach(async ({ page }) => {
+  test.beforeEach(async ({ adminPage: page }) => {
     await page.goto('/login')
     await page.fill('input[type="email"]', 'admin@barbershop.com')
     await page.fill('input[type="password"]', 'Admin@123')

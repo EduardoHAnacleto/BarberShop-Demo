@@ -1,9 +1,6 @@
 // E2E tests for /admin/appointments.
 // Precondition: API running at http://localhost:8080, admin logged in.
-import { test, expect } from '@playwright/test'
-
-const ADMIN_EMAIL = 'admin@barbershop.com'
-const ADMIN_PASSWORD = 'Admin@123'
+import { test, expect } from './fixtures'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -25,12 +22,7 @@ async function pickFirstOption(page: import('@playwright/test').Page, inputId: s
 // ── Auth fixture ──────────────────────────────────────────────────────────────
 
 // Logs in as admin before each test so the admin surface is accessible.
-test.beforeEach(async ({ page }) => {
-  await page.goto('/login')
-  await page.fill('#email', ADMIN_EMAIL)
-  await page.fill('#password', ADMIN_PASSWORD)
-  await page.click('button[type="submit"]')
-  await expect(page).toHaveURL('/admin')
+test.beforeEach(async ({ adminPage: page }) => {
   await page.goto('/admin/appointments')
   await page.waitForSelector('table')
 })

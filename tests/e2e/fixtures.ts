@@ -1,0 +1,260 @@
+// Shared fixtures for the E2E suite.
+//
+// The suite runs serially against one long-lived database with no reset
+// between tests, so until now every spec both read and wrote the same seed.
+// That made results depend on execution order and on whatever earlier runs
+// had left behind: the set of failing tests moved from run to run, and tests
+// that passed alone failed in the full suite. Three things caused it.
+//
+//   1. One shared admin account. The lockout spec deliberately burns five
+//      failed logins against it, and every later spec that signs in as admin
+//      then failed with no obvious connection to the cause.
+//   2. Rows picked positionally. `.first()` on a table means "whatever sorts
+//      first right now", which is a different record depending on what other
+//      specs created or deleted.
+//   3. No cleanup. Records accumulated across runs, so the grid a test saw on
+//      a clean machine was not the grid it saw on the tenth run.
+//
+// The fixtures here address all three: each test gets its own admin session,
+// its own uniquely named records, and those records are deleted afterwards
+// whether the test passed or failed.
+import { test as base, expect, request as playwrightRequest, type APIRequestContext, type Page } from '@playwright/test'
+
+export const API_URL = process.env.API_URL ?? 'http://localhost:8080'
+export const BASE_URL = process.env.BASE_URL ?? 'http://localhost:3001'
+
+export const ADMIN = {
+  email: process.env.ADMIN_EMAIL ?? 'admin@barbershop.com',
+  password: process.env.ADMIN_PASSWORD ?? 'Admin@123',
+}
+
+/** Suffix that makes a record identifiable and unique to one test. */
+export function uniqueSuffix(): string {
+  return `${Date.now()}${Math.floor(Math.random() * 1000)}`
+}
+
+async function adminToken(request: APIRequestContext): Promise<string> {
+  const res = await request.post(`${API_URL}/api/auth/login`, { data: ADMIN })
+  if (!res.ok()) {
+    throw new Error(
+      `Admin login failed with ${res.status()}. If this says the account is locked, ` +
+      'a spec is burning failed logins against the shared admin — see lockoutUser.',
+    )
+  }
+  return (await res.json()).token as string
+}
+
+/** Signs in through the UI and waits for the admin surface. */
+export async function loginAsAdmin(page: Page): Promise<void> {
+  await page.goto('/login')
+  await page.fill('#email', ADMIN.email)
+  await page.fill('#password', ADMIN.password)
+  await page.click('button[type="submit"]')
+  await expect(page).toHaveURL(/\/admin$/)
+}
+
+export interface Created { id: number }
+
+/**
+ * Creates records through the API and removes them when the test ends.
+ *
+ * Tests assert against the record they made, by its unique name, instead of
+ * whatever happens to be in row one.
+ */
+export class Fixtures {
+  private readonly cleanup: Array<() => Promise<void>> = []
+
+  constructor(
+    private readonly request: APIRequestContext,
+    private readonly token: string,
+  ) {}
+
+  private get headers() {
+    return { Authorization: `Bearer ${this.token}` }
+  }
+
+  private track(path: string, id: number): void {
+    // Unshift so teardown runs newest-first: a worker created for an
+    // appointment has to outlive it.
+    this.cleanup.unshift(async () => {
+      await this.request.delete(`${API_URL}${path}/${id}`, { headers: this.headers })
+        .catch(() => { /* already gone, or blocked by history — not this test's problem */ })
+    })
+  }
+
+  private async create<T extends Created>(path: string, body: unknown): Promise<T> {
+    const res = await this.request.post(`${API_URL}${path}`, { data: body, headers: this.headers })
+    if (!res.ok()) throw new Error(`POST ${path} failed: ${res.status()} ${await res.text()}`)
+    const created = await res.json() as T
+    this.track(path, created.id)
+    return created
+  }
+
+  /**
+   * Registers a record the test created through the UI, so it is removed too.
+   *
+   * The id is not known at that point, so teardown looks it up by the unique
+   * name the test typed. Without this the "create" specs leaked a row on
+   * every run, and the tables they later assert against kept growing.
+   */
+  trackUiCreated(path: string, value: string, field: 'name' | 'email' = 'name'): void {
+    this.cleanup.unshift(async () => {
+      const res = await this.request.get(`${API_URL}${path}/all`, { headers: this.headers })
+        .catch(() => null)
+      if (!res?.ok()) return
+      const rows = await res.json() as Array<Record<string, unknown> & { id: number }>
+      for (const row of rows.filter((r) => r[field] === value)) {
+        await this.request.delete(`${API_URL}${path}/${row.id}`, { headers: this.headers })
+          .catch(() => { /* already gone */ })
+      }
+    })
+  }
+
+  async service(overrides: Record<string, unknown> = {}) {
+    return this.create<Created & { name: string; price: number }>('/api/services', {
+      name: `Svc ${uniqueSuffix()}`,
+      description: 'Created by an E2E test',
+      duration: 30,
+      price: 25,
+      ...overrides,
+    })
+  }
+
+  async customer(overrides: Record<string, unknown> = {}) {
+    return this.create<Created & { name: string }>('/api/customers', {
+      name: `Cust ${uniqueSuffix()}`,
+      email: `cust${uniqueSuffix()}@example.com`,
+      phoneNumber: '+64 9 000 0000',
+      ...overrides,
+    })
+  }
+
+  async worker(overrides: Record<string, unknown> = {}) {
+    return this.create<Created & { name: string }>('/api/workers', {
+      name: `Worker ${uniqueSuffix()}`,
+      email: `worker${uniqueSuffix()}@example.com`,
+      phoneNumber: '+64 9 000 0000',
+      address: '1 Test St',
+      position: 'Barber',
+      wagePerHour: 30,
+      ...overrides,
+    })
+  }
+
+  /**
+   * A throwaway account for tests that damage the one they sign in with —
+   * the lockout spec above all. Burning attempts against the shared admin
+   * locked it for every spec that ran afterwards.
+   */
+  async lockoutUser() {
+    const password = `Lockout@${uniqueSuffix()}`
+    const email = `lockout${uniqueSuffix()}@example.com`
+    const user = await this.create<Created>('/users', {
+      email,
+      passwordHash: password,
+      userRole: 0,
+      isActive: true,
+    })
+    return { ...user, email, password }
+  }
+
+  /**
+   * Drives an account into lockout and confirms it, rather than assuming a
+   * fixed number of bad logins does it.
+   *
+   * Two things make the naive loop unreliable: the API answers both "invalid
+   * credentials" and "account is locked" with 400 and a plain-text body, so
+   * the status says nothing; and the auth endpoint is rate limited, so
+   * attempts fired back-to-back can be rejected without ever reaching the
+   * failed-attempt counter. This polls the real state instead.
+   */
+  private async lockState(email: string): Promise<string> {
+    const res = await this.request.get(`${API_URL}/users/all`, { headers: this.headers })
+    if (!res.ok()) return `list:${res.status()}`
+    const rows = await res.json() as Array<{ email: string; lockoutEnd: string | null }>
+    const row = rows.find((r) => r.email === email)
+    if (!row) return `absent(of ${rows.length})`
+    if (!row.lockoutEnd) return 'unlocked'
+    return new Date(row.lockoutEnd) > new Date() ? 'locked' : 'expired'
+  }
+
+  async lockAccount(email: string, maxAttempts = 15): Promise<void> {
+    const seen: Array<number | string> = []
+
+    for (let i = 0; i < maxAttempts; i++) {
+      const res = await this.request.post(`${API_URL}/api/auth/login`, {
+        data: { email, password: 'WrongPassword!99', rememberMe: false },
+      })
+      seen.push(`${res.status()}:${(await res.text()).slice(0, 40)}`)
+
+      // The auth endpoint allows 30 requests per minute per IP and answers
+      // 429 beyond that. A throttled attempt never reaches the failed-login
+      // counter, so hammering simply never locks the account — which is why
+      // the first version of this helper gave up after a dozen tries while
+      // the slower UI-driven spec locked it every time. Wait the window out.
+      if (res.status() === 429) {
+        await new Promise((r) => setTimeout(r, 61_000))
+        continue
+      }
+
+      const state = await this.lockState(email)
+      if (state === 'locked') return
+      seen.push(state as unknown as number)
+    }
+
+    throw new Error(
+      `${email} did not lock after ${maxAttempts} failed logins (trace: ${seen.join(' ')})`,
+    )
+  }
+
+  async teardown(): Promise<void> {
+    for (const remove of this.cleanup) await remove()
+    this.cleanup.length = 0
+  }
+}
+
+interface AppFixtures {
+  /** API request context already carrying an admin bearer token. */
+  api: Fixtures
+  /** A page authenticated as admin, ready on /admin. */
+  adminPage: Page
+}
+
+interface WorkerFixtures {
+  /** One admin token per worker process, not per test. */
+  sharedToken: string
+}
+
+export const test = base.extend<AppFixtures, WorkerFixtures>({
+  // The auth endpoint allows 30 requests per minute per IP. Signing in once
+  // per test — twice, counting the UI form and the API call — pushed a full
+  // run past that, and the throttled logins failed in ways that looked like
+  // application bugs. One token per worker, reused.
+  sharedToken: [async ({ }, use, workerInfo) => {
+    const ctx = await playwrightRequest.newContext({ baseURL: workerInfo.project.use.baseURL })
+    const token = await adminToken(ctx)
+    await use(token)
+    await ctx.dispose()
+  }, { scope: 'worker' }],
+
+  api: async ({ request, sharedToken }, use) => {
+    const fixtures = new Fixtures(request, sharedToken)
+    await use(fixtures)
+    await fixtures.teardown()
+  },
+
+  adminPage: async ({ page, sharedToken }, use) => {
+    // Seed the session cookie rather than driving the login form: one less
+    // round trip against the rate limiter per test, and several seconds
+    // saved across the suite. The form itself is covered by auth.spec.ts,
+    // which is where that behaviour belongs.
+    const { origin } = new URL(page.url() === 'about:blank' ? BASE_URL : page.url())
+    await page.context().addCookies([
+      { name: 'bs_token', value: sharedToken, url: origin },
+    ])
+    await page.goto('/admin')
+    await use(page)
+  },
+})
+
+export { expect }
