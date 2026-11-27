@@ -170,16 +170,35 @@ export class Fixtures {
    * the lockout spec above all. Burning attempts against the shared admin
    * locked it for every spec that ran afterwards.
    */
-  async lockoutUser() {
-    const password = `Lockout@${uniqueSuffix()}`
-    const email = `lockout${uniqueSuffix()}@example.com`
+  async throwawayUser(userRole = 0, prefix = 'user') {
+    const password = `Throwaway@${uniqueSuffix()}`
+    const email = `${prefix}${uniqueSuffix()}@example.com`
     const user = await this.create<Created>('/users', {
       email,
       passwordHash: password,
-      userRole: 0,
+      userRole,
       isActive: true,
     })
     return { ...user, email, password }
+  }
+
+  /** A client account for tests that lock the account they sign in with. */
+  lockoutUser() {
+    return this.throwawayUser(0, 'lockout')
+  }
+
+  /**
+   * An admin account for tests that sign out.
+   *
+   * Logging out rotates the user's SecurityStamp, which revokes every token
+   * issued for them — including the worker-scoped one the rest of the suite
+   * shares. Doing that to the seeded admin left later specs holding a cookie
+   * the auth middleware accepts (it only checks that one is present) while
+   * every API call behind the page came back 401, so pages rendered their
+   * error state and table-waiting hooks timed out.
+   */
+  adminUser() {
+    return this.throwawayUser(3, 'signout')
   }
 
   /**

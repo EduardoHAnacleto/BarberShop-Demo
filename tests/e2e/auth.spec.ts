@@ -54,10 +54,14 @@ test.describe('auth — login flow', () => {
     await expect(toast.locator('span.flex-1')).not.toBeEmpty()
   })
 
-  test('logout clears the cookie and redirects to /login', async ({ page }) => {
-    // First log in so there is a session to log out from.
+  test('logout clears the cookie and redirects to /login', async ({ page, api }) => {
+    // Its own admin account: signing out rotates the SecurityStamp and
+    // revokes every token for that user, and doing that to the shared admin
+    // quietly broke specs scheduled later in the run.
+    const user = await api.adminUser()
+
     await page.goto('/login')
-    await fillLoginForm(page, ADMIN_EMAIL, ADMIN_PASSWORD)
+    await fillLoginForm(page, user.email, user.password)
     await expect(page).toHaveURL('/admin')
 
     // Click "Sign out" in the sidebar footer.
