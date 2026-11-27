@@ -76,14 +76,20 @@ test.describe('auth — login flow', () => {
   }) => {
     await page.goto('/admin')
 
-    // The auth middleware encodes the intended path as the redirect query param.
-    await expect(page).toHaveURL('/login?redirect=%2Fadmin')
+    // The middleware builds the param with encodeURIComponent, but asserting
+    // the encoded spelling tests Vue Router's serialiser rather than the app:
+    // the router re-serialises the query and leaves "/" literal, which RFC
+    // 3986 allows in a query value. Assert the decoded value instead — that
+    // is what login.vue actually reads.
+    await expect(page).toHaveURL(/\/login\?redirect=/)
+    expect(new URL(page.url()).searchParams.get('redirect')).toBe('/admin')
   })
 
   test('post-login redirect sends user to the originally requested route', async ({ page }) => {
     // Navigate to a protected sub-route without being logged in.
     await page.goto('/admin/appointments')
-    await expect(page).toHaveURL('/login?redirect=%2Fadmin%2Fappointments')
+    await expect(page).toHaveURL(/\/login\?redirect=/)
+    expect(new URL(page.url()).searchParams.get('redirect')).toBe('/admin/appointments')
 
     // Log in — login.vue reads route.query.redirect and navigates there.
     await fillLoginForm(page, ADMIN_EMAIL, ADMIN_PASSWORD)

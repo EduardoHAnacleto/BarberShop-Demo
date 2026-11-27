@@ -5,6 +5,23 @@ import { test, expect } from '@playwright/test'
 const ADMIN_EMAIL = 'admin@barbershop.com'
 const ADMIN_PASSWORD = 'Admin@123'
 
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
+/**
+ * Picks the first option from a UiSearchSelect.
+ *
+ * Customer, worker and service used to be native <select>s and these tests
+ * drove them with selectOption. The a11y work replaced them with a searchable
+ * combobox — an <input role="combobox"> plus a <ul role="listbox"> — so
+ * selectOption now fails outright with "Element is not a <select> element".
+ * Clicking the input opens the list; the options take mousedown.
+ */
+async function pickFirstOption(page: import('@playwright/test').Page, inputId: string) {
+  await page.locator(`#${inputId}`).click()
+  const listbox = page.locator(`#${inputId}`).locator('xpath=../ul[@role="listbox"]')
+  await listbox.getByRole('option').first().click()
+}
+
 // ── Auth fixture ──────────────────────────────────────────────────────────────
 
 // Logs in as admin before each test so the admin surface is accessible.
@@ -26,9 +43,9 @@ test.describe('appointments page', () => {
     await page.waitForSelector('[id="appt-customer"]')
 
     // Select first available customer, worker, and service.
-    await page.selectOption('#appt-customer', { index: 1 })
-    await page.selectOption('#appt-worker', { index: 1 })
-    await page.selectOption('#appt-service', { index: 1 })
+    await pickFirstOption(page, 'appt-customer')
+    await pickFirstOption(page, 'appt-worker')
+    await pickFirstOption(page, 'appt-service')
 
     // Set a future date.
     const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 16)
@@ -55,9 +72,12 @@ test.describe('appointments page', () => {
 
   test('cancels an appointment via the trash icon', async ({ page }) => {
     await page.locator('button[aria-label="Cancel appointment"]').first().click()
-    // Confirm dialog should appear.
-    await expect(page.locator('text=Cancel appointment')).toBeVisible()
-    await page.click('button:has-text("Cancel appointment")')
+    // Confirm dialog should appear. Match the title by role: "Cancel
+    // appointment" is also the confirm button's label, so a bare text=
+    // resolves to two elements and Playwright's strict mode rejects it.
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.getByRole('heading', { name: 'Cancel appointment' })).toBeVisible()
+    await dialog.getByRole('button', { name: 'Cancel appointment' }).click()
     await expect(page.locator('.toast').first()).toBeVisible()
   })
 

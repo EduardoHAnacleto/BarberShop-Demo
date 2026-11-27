@@ -47,7 +47,11 @@ test.describe('customers page', () => {
     const firstName = await page.locator('tbody tr').first().locator('td').first().textContent()
 
     await page.locator('button[aria-label="Remove customer"]').first().click()
-    await expect(page.locator('text=Remove customer')).toBeVisible()
+    // Target the dialog title by role: a bare text= also matches the body
+    // ("Remove Customer 1795…?"), and Playwright's strict mode rejects a
+    // locator that resolves to two elements. Which it does or not depends on
+    // the row's name, so the plain selector fails only for some data.
+    await expect(page.getByRole('heading', { name: 'Remove customer' })).toBeVisible()
     await page.click('button:has-text("Remove")')
 
     await expect(page.locator('.toast').first()).toBeVisible()
