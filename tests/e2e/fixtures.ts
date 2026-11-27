@@ -18,7 +18,7 @@
 // The fixtures here address all three: each test gets its own admin session,
 // its own uniquely named records, and those records are deleted afterwards
 // whether the test passed or failed.
-import { test as base, expect, request as playwrightRequest, type APIRequestContext, type Page } from '@playwright/test'
+import { test as base, expect, request as playwrightRequest, type APIRequestContext, type APIResponse, type Page } from '@playwright/test'
 
 export const API_URL = process.env.API_URL ?? 'http://localhost:8080'
 export const BASE_URL = process.env.BASE_URL ?? 'http://localhost:3001'
@@ -66,11 +66,34 @@ export class Fixtures {
 
   constructor(
     private readonly request: APIRequestContext,
-    private readonly token: string,
+    private token: string,
   ) {}
 
   private get headers() {
     return { Authorization: `Bearer ${this.token}` }
+  }
+
+  /**
+   * Re-authenticates after the shared token stops being accepted.
+   *
+   * The token is created once per worker to stay under the auth rate limit,
+   * but the backend revokes outstanding tokens by rotating the user's
+   * SecurityStamp — which auth.spec's logout test does to the admin. Every
+   * later API call in that worker then came back 401, surfacing as
+   * "POST /users failed: 401" in a spec that had nothing to do with logout.
+   */
+  private async reauth(): Promise<void> {
+    this.token = await adminToken(this.request)
+  }
+
+  /** Runs a request, retrying once with a fresh token if the first is refused. */
+  private async authed(
+    send: (headers: Record<string, string>) => Promise<APIResponse>,
+  ): Promise<APIResponse> {
+    const first = await send(this.headers)
+    if (first.status() !== 401) return first
+    await this.reauth()
+    return send(this.headers)
   }
 
   private track(path: string, id: number): void {
@@ -83,7 +106,8 @@ export class Fixtures {
   }
 
   private async create<T extends Created>(path: string, body: unknown): Promise<T> {
-    const res = await this.request.post(`${API_URL}${path}`, { data: body, headers: this.headers })
+    const res = await this.authed((headers) =>
+      this.request.post(`${API_URL}${path}`, { data: body, headers }))
     if (!res.ok()) throw new Error(`POST ${path} failed: ${res.status()} ${await res.text()}`)
     const created = await res.json() as T
     this.track(path, created.id)
@@ -169,7 +193,8 @@ export class Fixtures {
    * failed-attempt counter. This polls the real state instead.
    */
   private async lockState(email: string): Promise<string> {
-    const res = await this.request.get(`${API_URL}/users/all`, { headers: this.headers })
+    const res = await this.authed((headers) =>
+      this.request.get(`${API_URL}/users/all`, { headers }))
     if (!res.ok()) return `list:${res.status()}`
     const rows = await res.json() as Array<{ email: string; lockoutEnd: string | null }>
     const row = rows.find((r) => r.email === email)
@@ -230,7 +255,10 @@ export const test = base.extend<AppFixtures, WorkerFixtures>({
   // per test — twice, counting the UI form and the API call — pushed a full
   // run past that, and the throttled logins failed in ways that looked like
   // application bugs. One token per worker, reused.
-  sharedToken: [async ({ }, use, workerInfo) => {
+  // Playwright requires the first argument to be a destructuring pattern,
+  // even when nothing is taken from it; eslint objects to the empty one.
+  // eslint-disable-next-line no-empty-pattern
+  sharedToken: [async ({}, use, workerInfo) => {
     const ctx = await playwrightRequest.newContext({ baseURL: workerInfo.project.use.baseURL })
     const token = await adminToken(ctx)
     await use(token)
@@ -249,10 +277,24 @@ export const test = base.extend<AppFixtures, WorkerFixtures>({
     // saved across the suite. The form itself is covered by auth.spec.ts,
     // which is where that behaviour belongs.
     const { origin } = new URL(page.url() === 'about:blank' ? BASE_URL : page.url())
-    await page.context().addCookies([
-      { name: 'bs_token', value: sharedToken, url: origin },
-    ])
-    await page.goto('/admin')
+
+    const seed = async (token: string) => {
+      await page.context().addCookies([{ name: 'bs_token', value: token, url: origin }])
+      await page.goto('/admin')
+    }
+
+    await seed(sharedToken)
+
+    // The worker token can be revoked mid-run — auth.spec's logout test
+    // rotates the admin's SecurityStamp — and the auth middleware then
+    // bounces us to /login. Mint a fresh one rather than running the test
+    // against a signed-out page.
+    if (new URL(page.url()).pathname.endsWith('/login')) {
+      const ctx = await playwrightRequest.newContext({ baseURL: origin })
+      await seed(await adminToken(ctx))
+      await ctx.dispose()
+    }
+
     await use(page)
   },
 })
