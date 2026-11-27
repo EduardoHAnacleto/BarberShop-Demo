@@ -3,6 +3,18 @@
 // and dashboard grid columns at mobile / tablet / desktop / wide.
 import { test, expect } from '@playwright/test'
 
+/**
+ * KPI cards on the admin dashboard, as direct children of their own grid.
+ *
+ * Kept in one place because both viewport suites assert on it and the count
+ * has already drifted once: the dashboard went from five KPIs to six when the
+ * revenue card was added, and two tests kept asserting five.
+ */
+const KPI_COUNT = 6
+
+const kpiCards = (page: import('@playwright/test').Page) =>
+  page.locator('div.grid').first().locator(':scope > .card')
+
 // ── Mobile: 375px ─────────────────────────────────────────────────────────────
 
 test.describe('mobile (375px)', () => {
@@ -32,11 +44,15 @@ test.describe('mobile (375px)', () => {
   test('hamburger opens sidebar drawer', async ({ page }) => {
     await page.getByTestId('hamburger-btn').click()
 
-    // After opening, the sidebar should be on-screen.
+    // After opening, the sidebar should be on-screen. The drawer slides in
+    // over `transition-all duration-300`, and it is already "visible" while
+    // still translated off-canvas — a single boundingBox() read caught it
+    // mid-slide at a negative x. Poll until the transform has settled.
     const sidebar = page.getByTestId('admin-sidebar')
     await expect(sidebar).toBeVisible()
-    const box = await sidebar.boundingBox()
-    expect(box!.x).toBeGreaterThanOrEqual(0)
+    await expect
+      .poll(async () => (await sidebar.boundingBox())?.x ?? -1)
+      .toBeGreaterThanOrEqual(0)
   })
 
   test('appointments table has horizontal scroll wrapper on mobile', async ({ page }) => {
@@ -78,10 +94,11 @@ test.describe('tablet (768px)', () => {
   })
 
   test('dashboard KPI grid renders 2 or 3 columns at tablet width', async ({ page }) => {
-    // At md breakpoint: grid-cols-3 — at least 2 cols visible (5 cards / 3 = 2 rows).
-    const cards = page.locator('.card').filter({ hasText: /Today|Scheduled|On Going|Workers|Customers/ })
-    const count = await cards.count()
-    expect(count).toBeGreaterThanOrEqual(5)
+    // Scoped to the KPI grid's own children. A bare .card with a text filter
+    // also matched the panels further down that happen to contain the word
+    // "Today", and .count() does not auto-wait, so the same assertion read 0
+    // before the dashboard had rendered and 7 after.
+    await expect(kpiCards(page)).toHaveCount(KPI_COUNT)
   })
 })
 
@@ -108,13 +125,11 @@ test.describe('desktop (1280px)', () => {
   })
 
   test('dashboard KPI grid shows 5 columns at xl width', async ({ page }) => {
-    // xl:grid-cols-5 kicks in at 1280px — all 5 KPI cards should fit in one row.
+    // xl:grid-cols-6 kicks in at 1280px — every KPI card fits in one row.
     const grid = page.locator('.grid.grid-cols-2').first()
     await expect(grid).toBeVisible()
 
-    // All 5 KPI cards are visible without vertical stacking.
-    const cards = page.locator('.card').filter({ hasText: /Today|Scheduled|On Going|Workers|Customers/ })
-    await expect(cards).toHaveCount(5)
+    await expect(kpiCards(page)).toHaveCount(KPI_COUNT)
   })
 
   test('no horizontal overflow at desktop width', async ({ page }) => {

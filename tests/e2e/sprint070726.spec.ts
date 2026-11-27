@@ -20,6 +20,23 @@ const CLIENT = { email: 'emily.johnson@example.com', password: 'Client@123' }
 // through the UI. Mirrors the pattern in smoke.spec.ts.
 const API_URL = process.env.API_URL ?? 'http://localhost:8080'
 
+/**
+ * The first Monday at least `minDaysAhead` days from today, as yyyy-MM-dd.
+ *
+ * Built in local time on purpose: the shop stores and compares appointment
+ * times as naive wall-clock in its own zone, so a UTC-based date can name the
+ * wrong day either side of midnight.
+ */
+function nextMonday(minDaysAhead: number): string {
+  const d = new Date()
+  d.setHours(0, 0, 0, 0)
+  d.setDate(d.getDate() + minDaysAhead)
+  while (d.getDay() !== 1) d.setDate(d.getDate() + 1)
+
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
 // Logs in and waits for the client-side redirect away from the login page
 // (which only happens once the JWT cookie is set), so a subsequent navigation
 // always carries the session. The staff page shows a role selector first.
@@ -343,9 +360,12 @@ test.describe('sprint §5.6 — waitlist', () => {
     // strand appointments on the target date — give this one more headroom.
     test.setTimeout(90_000)
 
-    // A Monday, confirmed open with a full slate of slots in this seed data —
-    // see the day-of-week scan in the sprint notes before changing this date.
-    const WAITLIST_DATE = '2026-09-21'
+    // A Monday, which the seed opens with a full slate of slots. Computed
+    // rather than hardcoded: the original fixed date (2026-09-21) slipped into
+    // the past, and the availability endpoint correctly reports a past day as
+    // closed with zero slots — so the test failed on the calendar, not on the
+    // waitlist. Far enough out that nothing else in the suite books into it.
+    const WAITLIST_DATE = nextMonday(28)
 
     // Force the day fully booked by booking every slot the server reports as
     // open for James Carter + Haircut — uses the same availability endpoint
@@ -448,7 +468,11 @@ test.describe('sprint §5.3 — worker schedules', () => {
 
       // The availability endpoint must reflect the narrowed hours immediately.
       const availRes = await request.get(
-        `${API_URL}/api/workers/1/availability?date=2026-09-21&serviceId=1`,
+        // A future Monday, so the narrowed Monday override is what shapes the
+        // grid. The date used to be hardcoded and has since gone by, and the
+        // availability endpoint rightly reports a past day as closed — the
+        // assertion below was failing on the calendar, not on the override.
+        `${API_URL}/api/workers/1/availability?date=${nextMonday(28)}&serviceId=1`,
         { headers: authHeader },
       )
       const { slots } = await availRes.json() as { slots: string[] }
