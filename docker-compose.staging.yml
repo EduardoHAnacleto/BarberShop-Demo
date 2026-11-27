@@ -161,6 +161,9 @@ services:
       - Jwt__Issuer=BarberShop.API
       - Jwt__Audience=BarberShop.Client
       - Jwt__ExpiresInMinutes=60
+      # See docker-compose.yml: without this the container clock (UTC) stands
+      # in for shop wall-clock time and past slots stay bookable.
+      - Shop__TimeZone=${SHOP_TIMEZONE:-Pacific/Auckland}
     depends_on:
       sqlserver:
         condition: service_healthy

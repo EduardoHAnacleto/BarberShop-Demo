@@ -123,6 +123,14 @@ services:
       - Jwt__Issuer=BarberShop.API
       - Jwt__Audience=BarberShop.Client
       - Jwt__ExpiresInMinutes=60
+      # Shop wall-clock time zone. Appointment datetimes are stored naive (no
+      # offset) in the shop's own zone, so every "is this slot in the past"
+      # comparison goes through IShopClock. Without this the container falls
+      # back to TimeZoneInfo.Local, which in Docker is UTC — the same-day lead
+      # time is then computed hours away from real shop time and the booking
+      # grid offers slots that have already passed. Must match the shop's
+      # physical location (IANA id; tzdata ships in the aspnet image).
+      - Shop__TimeZone=${SHOP_TIMEZONE:-Pacific/Auckland}
     depends_on:
       sqlserver:
         condition: service_healthy

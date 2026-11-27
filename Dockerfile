@@ -8,6 +8,17 @@ FROM node:22-alpine AS build
 WORKDIR /app
 
 COPY package*.json ./
+# Pin npm itself, not just the dependency tree. node:22-alpine ships npm 10.x,
+# which mis-resolves optional peer dependencies of transitive packages: it
+# demands a lock entry for `commander@13`, an *optional* peer of
+# `@bomb.sh/tab` (a nuxt dependency), and aborts `npm ci` with
+# "Missing: commander@13.1.0 from lock file". npm 11 honours
+# peerDependenciesMeta.optional and omits it correctly, which is why the lock
+# is right and every local check passes while the image build fails.
+# Pinning the version keeps the build independent of whatever npm the base
+# image happens to bundle — the point of using `npm ci` in the first place.
+RUN npm i -g npm@11.13.0
+
 # `npm ci` (not `npm install`) so the build is reproducible: it installs exactly
 # what package-lock.json pins and fails if the lock and package.json disagree.
 # With `npm install`, two builds of the same commit could resolve different

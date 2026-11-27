@@ -77,11 +77,37 @@ The project was designed to demonstrate modern Full-Stack development using prod
 
 # ⚡ Quick Start
 
+The stack needs two secrets and a time zone before it will start. There are no
+built-in defaults: a published fallback signing key would let anyone forge an
+admin token, so compose fails fast instead.
+
+```bash
+cp .env.example .env
+```
+
+Then edit `.env` and set:
+
+| Variable | What to put there |
+| --- | --- |
+| `SA_PASSWORD` | SQL Server SA password — 8+ chars, three of upper/lower/digit/symbol |
+| `JWT_KEY` | 32+ characters of random data, unique per deployment |
+| `SHOP_TIMEZONE` | The shop's IANA zone, e.g. `Pacific/Auckland` or `America/Sao_Paulo` |
+
 ```bash
 docker compose up --build
 ```
 
-Starts the complete development environment.
+Starts the complete environment on <http://localhost>, seeding a demo database
+on first run. `deploy/new-client.ps1` generates the two secrets automatically
+when provisioning a client instance.
+
+> **Serving on plain `localhost`?** `docker-compose.yml` builds the frontend
+> against `https://${DOMAIN}`, while `nginx/nginx.conf` only listens on port 80.
+> For a local run add the overlay, which rebuilds it against `http://localhost`:
+>
+> ```bash
+> docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
+> ```
 
 ---
 
