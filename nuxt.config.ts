@@ -234,8 +234,39 @@ export default defineNuxtConfig({
       ],
     },
     workbox: {
-      // Strategy for Google Fonts: cache-first, 1-year TTL.
+      // Declared explicitly to switch the module's default off. @vite-pwa/nuxt
+      // sets navigateFallback to "/" unless the key is present, which emits
+      // `new NavigationRoute(createHandlerBoundToURL("/"))` — a handler that
+      // serves "/" *from the precache*. This app is server-rendered, so its
+      // HTML is not a build artifact and never enters the precache manifest
+      // (which holds only latest.json, a build meta file and the manifest).
+      // Every offline navigation therefore resolved to nothing and the app
+      // showed a blank page, despite shipping as an installable PWA.
+      navigateFallback: undefined,
+
       runtimeCaching: [
+        // Documents, so a page that has been visited once opens offline.
+        // NetworkFirst keeps the live site authoritative: the cache is only
+        // consulted when the network fails or stalls past the timeout.
+        //
+        // Limited to the public pages. /admin, /worker and /my are
+        // ssr:false — their HTML is an empty shell carrying no data — but
+        // caching authenticated documents on a shared machine is the kind of
+        // thing that only looks harmless until it isn't, and nothing offline
+        // works there anyway without the API.
+        {
+          urlPattern: ({ request, url }) =>
+            request.mode === 'navigate'
+            && !/^\/(admin|worker|my)(\/|$)/.test(url.pathname),
+          handler: 'NetworkFirst',
+          options: {
+            cacheName: 'pages',
+            networkTimeoutSeconds: 3,
+            expiration: { maxEntries: 20, maxAgeSeconds: 60 * 60 * 24 },
+            cacheableResponse: { statuses: [200] },
+          },
+        },
+        // Strategy for Google Fonts: cache-first, 1-year TTL.
         {
           urlPattern: /^https:\/\/fonts\.(googleapis|gstatic)\.com\/.*/i,
           handler: 'CacheFirst',
