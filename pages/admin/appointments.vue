@@ -4,7 +4,10 @@
 // See sprint plan S2.2 for the full spec.
 import dayjs from 'dayjs'
 import { AppointmentStatus } from '~/types'
-import type { Appointment, AppointmentRequest } from '~/types'
+// Worker is imported explicitly because the DOM lib declares a global of the
+// same name: without this, the annotation below silently resolves to the web
+// worker type instead of the domain model.
+import type { Appointment, AppointmentRequest, Worker } from '~/types'
 
 definePageMeta({ layout: 'admin', middleware: 'admin' })
 
@@ -244,11 +247,23 @@ const customerOptions = computed(() =>
 )
 
 // When a service is already selected, only show workers that perform it.
+// Service ids a worker performs, read from the field the API actually fills.
+//
+// `servicesId` is write-only: the admin form posts it when saving a worker,
+// but every read of /workers returns the selection as `providedServices` and
+// leaves `servicesId` an empty array. Filtering on `servicesId` therefore
+// matched nothing — picking a worker emptied the service list, and no
+// appointment could be created from this page at all. pages/admin/workers.vue
+// already derived its form state from `providedServices`; this page did not.
+function serviceIdsOf(worker: Worker): number[] {
+  return worker.providedServices.map((s) => s.id)
+}
+
 const workerOptions = computed(() => {
   const base = workersStore.items
   if (form.serviceId > 0) {
     return base
-      .filter((w) => w.servicesId.includes(form.serviceId))
+      .filter((w) => serviceIdsOf(w).includes(form.serviceId))
       .map((w) => ({ id: w.id, label: w.name }))
   }
   return base.map((w) => ({ id: w.id, label: w.name }))
@@ -261,7 +276,7 @@ const serviceOptions = computed(() => {
     const worker = workersStore.items.find((w) => w.id === form.workerId)
     if (worker) {
       return base
-        .filter((s) => worker.servicesId.includes(s.id))
+        .filter((s) => serviceIdsOf(worker).includes(s.id))
         .map((s) => ({ id: s.id, label: s.name }))
     }
   }
@@ -272,7 +287,7 @@ const serviceOptions = computed(() => {
 watch(() => form.workerId, (newId) => {
   if (newId === 0) return
   const worker = workersStore.items.find((w) => w.id === newId)
-  if (worker && form.serviceId > 0 && !worker.servicesId.includes(form.serviceId)) {
+  if (worker && form.serviceId > 0 && !serviceIdsOf(worker).includes(form.serviceId)) {
     form.serviceId = 0
   }
 })
@@ -282,7 +297,7 @@ watch(() => form.serviceId, (newId) => {
   if (newId === 0) return
   if (form.workerId > 0) {
     const worker = workersStore.items.find((w) => w.id === form.workerId)
-    if (worker && !worker.servicesId.includes(newId)) {
+    if (worker && !serviceIdsOf(worker).includes(newId)) {
       form.workerId = 0
     }
   }

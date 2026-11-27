@@ -62,7 +62,14 @@ export interface Worker {
   position: string
   wagePerHour: number
   dateOfBirth: string
+  /**
+   * Write-only. Sent when creating or updating a worker to set which services
+   * they perform; every read of /workers returns it as an empty array and puts
+   * the real selection in `providedServices`. Read from that instead — code
+   * that filtered on this field silently matched nothing.
+   */
   servicesId: number[]
+  /** The worker's services as returned by the API. Authoritative on read. */
   providedServices: Service[]
 }
 
