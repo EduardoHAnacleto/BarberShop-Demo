@@ -2,7 +2,6 @@
 // Client portal: profile editor + split-view appointment history.
 // Left column: upcoming and ongoing appointments (can be cancelled).
 // Right column: past appointments (completed, cancelled, etc.).
-import dayjs from 'dayjs'
 import type { Customer, Appointment, Review, LoyaltyStatus, WaitlistEntry } from '~/types'
 import { AppointmentStatus } from '~/types'
 import { isInDateRange, byScheduledTime } from '~/utils/appointmentFilters'
@@ -227,36 +226,25 @@ async function submitReview(): Promise<void> {
 
 // ── Profile edit ──────────────────────────────────────────────────────────────
 
-const editMode = ref(false)
-
-// Edit form state — mirrors the customer fields.
-const editForm = reactive({ name: '', email: '', phoneNumber: '' })
-
-function openEdit(): void {
-  if (!customer.value) return
-  editForm.name = customer.value.name
-  editForm.email = customer.value.email
-  editForm.phoneNumber = customer.value.phoneNumber
-  editMode.value = true
-}
-
-function cancelEdit(): void {
-  editMode.value = false
-}
+// Edit mode and the form fields belong to ClientProfileCard; the request stays
+// here, with the rest of the page's API calls. The card is only told to leave
+// edit mode once the update has actually landed — closing it on submit would
+// throw away what the user typed whenever the request failed.
+const profileCardRef = ref<{ exitEdit: () => void } | null>(null)
 
 const saving = ref(false)
 
-async function saveProfile(): Promise<void> {
+async function saveProfile(values: {
+  name: string
+  email: string
+  phoneNumber: string
+}): Promise<void> {
   if (!customer.value) return
   saving.value = true
   try {
-    const updated = await api.customers.updateMe({
-      name: editForm.name.trim(),
-      email: editForm.email.trim(),
-      phoneNumber: editForm.phoneNumber.trim(),
-    })
+    const updated = await api.customers.updateMe(values)
     customer.value = updated
-    editMode.value = false
+    profileCardRef.value?.exitEdit()
     toast.success(t('myAccount.profileUpdated'))
   } catch (err: unknown) {
     toast.error(apiErrorMessage(err, 'Update failed'))
@@ -411,117 +399,28 @@ onMounted(loadData)
       </div>
 
       <template v-else-if="customer">
-        <!-- ── Profile card ── -->
-        <div class="card">
-          <div class="flex items-center justify-between mb-4">
-            <h2 class="font-display text-xl text-primary">{{ $t('myAccount.profile') }}</h2>
-            <button v-if="!editMode" type="button" class="btn-ghost text-sm" @click="openEdit">
-              {{ $t('myAccount.edit') }}
-            </button>
-          </div>
+        <ClientProfileCard
+          ref="profileCardRef"
+          :customer="customer"
+          :loyalty="loyalty"
+          :loyalty-progress-percent="loyaltyProgressPercent"
+          :saving="saving"
+          @save="saveProfile"
+        >
+          <template #password>
+            <ClientChangePasswordForm
+              ref="passwordFormRef"
+              :submitting="changingPassword"
+              @submit="changePassword"
+            />
+          </template>
+        </ClientProfileCard>
 
-          <!-- ── Loyalty progress ── -->
-          <div v-if="loyalty" class="mb-4 p-3 rounded-lg border border-gold-500/20 bg-gold-500/5">
-            <div class="flex items-center justify-between text-sm">
-              <span class="text-secondary">{{ $t('myAccount.loyaltyProgress') }}</span>
-              <span class="font-mono text-xs text-muted">{{ loyalty.completedVisits }} completed visits</span>
-            </div>
-            <div class="mt-2 h-2 rounded-full bg-raised overflow-hidden">
-              <div
-                class="h-full bg-gold-400 transition-all"
-                :style="{ width: `${loyaltyProgressPercent}%` }"
-              />
-            </div>
-            <p v-if="loyalty.rewardReady" class="mt-2 text-sm text-gold-400 font-medium">
-              {{ $t('myAccount.rewardReady') }}
-            </p>
-            <p v-else class="mt-2 text-xs text-muted">
-              {{ $t('myAccount.visitsUntilReward', { count: loyalty.visitsUntilReward }, loyalty.visitsUntilReward) }}
-            </p>
-          </div>
-
-          <!--
-            View mode / edit mode.
-
-            The two comments that used to sit between these branches were moved
-            inside them: a comment node between a v-if and its v-else leaves a
-            stray placeholder that Vue's patch walks with nextSibling, and
-            toggling back out of edit mode threw
-            "Cannot read properties of null (reading 'nextSibling')", wiping
-            both branches. Harmless-looking, and it removed the whole profile
-            body after a successful save.
-          -->
-          <dl v-if="!editMode" class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-            <div>
-              <dt class="text-muted font-mono text-xs uppercase tracking-wider">{{ $t('myAccount.name') }}</dt>
-              <dd class="text-primary mt-0.5">{{ customer.name }}</dd>
-            </div>
-            <div>
-              <dt class="text-muted font-mono text-xs uppercase tracking-wider">{{ $t('myAccount.email') }}</dt>
-              <dd class="text-primary mt-0.5">{{ customer.email }}</dd>
-            </div>
-            <div>
-              <dt class="text-muted font-mono text-xs uppercase tracking-wider">{{ $t('myAccount.phone') }}</dt>
-              <dd class="text-primary mt-0.5">{{ customer.phoneNumber || '—' }}</dd>
-            </div>
-          </dl>
-          <form v-else class="space-y-4" @submit.prevent="saveProfile">
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label class="label" for="edit-name">{{ $t('myAccount.fullName') }}</label>
-                <input id="edit-name" v-model="editForm.name" type="text" required autocomplete="name" class="input w-full">
-              </div>
-              <div>
-                <label class="label" for="edit-email">{{ $t('myAccount.email') }}</label>
-                <input id="edit-email" v-model="editForm.email" type="email" required autocomplete="email" class="input w-full">
-              </div>
-              <div>
-                <label class="label" for="edit-phone">{{ $t('myAccount.phone') }}</label>
-                <input id="edit-phone" v-model="editForm.phoneNumber" type="tel" autocomplete="tel" class="input w-full">
-              </div>
-            </div>
-            <div class="flex gap-3">
-              <button type="submit" class="btn-primary" :disabled="saving">
-                {{ saving ? 'Saving…' : 'Save changes' }}
-              </button>
-              <button type="button" class="btn-ghost" @click="cancelEdit">{{ $t('common.cancel') }}</button>
-            </div>
-          </form>
-
-          <ClientChangePasswordForm
-            ref="passwordFormRef"
-            :submitting="changingPassword"
-            @submit="changePassword"
-          />
-        </div>
-
-        <!-- ── My waitlist ── -->
-        <div v-if="waitlist.length > 0" class="card">
-          <h2 class="font-display text-xl text-primary mb-4">{{ $t('myAccount.myWaitlist') }}</h2>
-          <ul class="space-y-3">
-            <li
-              v-for="entry in waitlist"
-              :key="entry.id"
-              class="flex items-center justify-between gap-4 text-sm"
-            >
-              <div>
-                <p class="text-primary">{{ entry.serviceName }} with {{ entry.workerName }}</p>
-                <p class="text-muted text-xs mt-0.5">
-                  {{ dayjs(entry.preferredDate).format('MMM DD, YYYY') }}
-                  <span v-if="entry.notified" class="text-emerald-400 ml-1">· Notified</span>
-                </p>
-              </div>
-              <button
-                type="button"
-                class="text-xs py-1 px-3 rounded text-gold-400 hover:text-gold-300 shrink-0"
-                :disabled="leavingWaitlistId === entry.id"
-                @click="leaveWaitlist(entry.id)"
-              >
-                {{ leavingWaitlistId === entry.id ? 'Leaving…' : 'Leave waitlist' }}
-              </button>
-            </li>
-          </ul>
-        </div>
+        <ClientWaitlistCard
+          :entries="waitlist"
+          :leaving-id="leavingWaitlistId"
+          @leave="leaveWaitlist"
+        />
 
         <!-- ── Appointments split view ── -->
         <div class="space-y-4">
