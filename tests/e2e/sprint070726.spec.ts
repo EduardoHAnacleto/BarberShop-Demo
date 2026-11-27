@@ -457,13 +457,23 @@ test.describe('sprint §5.3 — worker schedules', () => {
       const mondayRow = page.locator('tbody tr', { hasText: 'Monday' })
       await expect(mondayRow.getByText('Shop default')).toBeVisible()
 
-      // Narrow Monday to a short morning shift.
+      // Narrow Monday to a short morning shift. The seeded break is
+      // 12:00–13:00, which falls outside the new window, and the backend
+      // rejects that ("The break must be within the open hours") — correctly.
+      // The test used to leave the break untouched and expect success; since
+      // it only checked that *a* toast existed, the error toast satisfied
+      // that line and the failure surfaced later, on the Custom chip, which
+      // had nothing to do with the cause.
       const timeInputs = mondayRow.locator('input[type="time"]')
       await timeInputs.nth(0).fill('09:00')
       await timeInputs.nth(1).fill('12:00')
+      await timeInputs.nth(2).fill('')
+      await timeInputs.nth(3).fill('')
       await mondayRow.getByRole('button', { name: 'Save' }).click()
 
-      await expect(page.locator('.toast').first()).toBeVisible()
+      // Match the success toast by text, so a rejected save fails here rather
+      // than somewhere downstream.
+      await expect(page.locator('.toast').filter({ hasText: /updated/i })).toBeVisible()
       await expect(mondayRow.getByText('Custom')).toBeVisible()
 
       // The availability endpoint must reflect the narrowed hours immediately.

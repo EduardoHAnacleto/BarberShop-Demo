@@ -33,9 +33,19 @@ export const useWorkerScheduleStore = defineStore('workerSchedule', () => {
   // subject than the one on screen.
   let requestSeq = 0
 
+  // A second counter, bumped only by fetchByWorker, because only fetchByWorker
+  // shows the skeleton. The two used to share requestSeq, and refetchSilently
+  // bumping it stranded the spinner: a hub push and a post-save refetch
+  // overlap routinely, so fetchByWorker would find itself superseded, return
+  // early, and skip `loading.value = false` — while refetchSilently happily
+  // delivered the data behind a skeleton that never went away. Saving an
+  // override appeared to empty the table.
+  let loadingSeq = 0
+
   // Loads the override rows for a worker, replacing the local list.
   async function fetchByWorker(workerId: number): Promise<void> {
     const seq = ++requestSeq
+    const mySpinner = ++loadingSeq
     lastWorkerId.value = workerId
     // Cleared up front so the table cannot keep showing the previous worker's
     // hours while the new request is in flight. Combined with the page's dead
@@ -52,7 +62,9 @@ export const useWorkerScheduleStore = defineStore('workerSchedule', () => {
       if (seq !== requestSeq) return
       error.value = (e as Error).message
     } finally {
-      if (seq === requestSeq) loading.value = false
+      // Owned by the newest fetchByWorker, not by whatever last touched
+      // requestSeq: a silent refetch must not be able to leave this stuck on.
+      if (mySpinner === loadingSeq) loading.value = false
     }
   }
 
