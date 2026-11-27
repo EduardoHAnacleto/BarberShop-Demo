@@ -57,19 +57,60 @@ const { sortKey, sortDir, toggleSort, sorted, paginated, loadMore } =
 
 // ── Create / Edit modal ────────────────────────────────────────────────────
 
-const showModal = ref(false)
-const editing = ref<User | null>(null)
+interface UserForm {
+  email: string
+  password: string
+  userRole: UserRole
+  isActive: boolean
+  customerId: number | null
+  workerId: number | null
+}
 
-const form = reactive({
+const blankUser = (): UserForm => ({
   email: '',
   password: '',
-  userRole: UserRole.Client as UserRole,
+  userRole: UserRole.Client,
   isActive: true,
-  customerId: null as number | null,
-  workerId: null as number | null,
+  customerId: null,
+  workerId: null,
 })
 
-const saving = ref(false)
+const {
+  isOpen: showModal,
+  editing,
+  form,
+  saving,
+  openCreate,
+  openEdit,
+  submit,
+} = useCrudModal<User, UserForm>({
+  blank: blankUser,
+  toForm: (u) => ({
+    email: u.email,
+    password: '',
+    userRole: u.userRole,
+    isActive: u.isActive,
+    customerId: u.customerId ?? null,
+    workerId: u.workerId ?? null,
+  }),
+  persist: (row, draft) => {
+    // Backend's AutoMapper hashes whatever lands in PasswordHash, so we send
+    // the plain password under that key. On edit, omit the password to keep
+    // the existing hash; the backend treats an empty string as "no change"
+    // only when it has been configured to, so we just pass the original value.
+    const body: UserRequest = {
+      email: draft.email,
+      passwordHash: row ? '' : draft.password,
+      userRole: draft.userRole,
+      isActive: draft.isActive,
+      customerId: draft.customerId ?? undefined,
+      workerId: draft.workerId ?? undefined,
+    }
+
+    return row ? usersStore.update(row.id, body) : usersStore.create(body)
+  },
+  onSaved: () => usersStore.fetchAll(),
+})
 
 // Validation: email required; password required + min 8 chars only when creating.
 const formValid = computed(() => {
@@ -78,79 +119,24 @@ const formValid = computed(() => {
   return true
 })
 
-function openCreate(): void {
-  editing.value = null
-  Object.assign(form, {
-    email: '',
-    password: '',
-    userRole: UserRole.Client,
-    isActive: true,
-    customerId: null,
-    workerId: null,
-  })
-  showModal.value = true
-}
-
-function openEdit(u: User): void {
-  editing.value = u
-  Object.assign(form, {
-    email: u.email,
-    password: '',
-    userRole: u.userRole,
-    isActive: u.isActive,
-    customerId: u.customerId ?? null,
-    workerId: u.workerId ?? null,
-  })
-  showModal.value = true
-}
-
+// Guard lives here, not on the button: the form can still submit with Enter.
 async function saveUser(): Promise<void> {
   if (!formValid.value) return
-  saving.value = true
-
-  // Backend's AutoMapper hashes whatever lands in PasswordHash, so we send the
-  // plain password under that key. On edit, omit the password to keep the
-  // existing hash; the backend treats an empty string as "no change" only when
-  // it has been configured to, so we just pass the original value.
-  const body: UserRequest = {
-    email: form.email,
-    passwordHash: editing.value ? '' : form.password,
-    userRole: form.userRole,
-    isActive: form.isActive,
-    customerId: form.customerId ?? undefined,
-    workerId: form.workerId ?? undefined,
-  }
-
-  const ok = editing.value
-    ? await usersStore.update(editing.value.id, body)
-    : await usersStore.create(body)
-
-  saving.value = false
-  if (ok) {
-    showModal.value = false
-    await usersStore.fetchAll()
-  }
+  await submit()
 }
 
 // ── Delete confirmation ─────────────────────────────────────────────────────
 
-const showDeleteDialog = ref(false)
-const deleteTarget = ref<User | null>(null)
-
-function promptDelete(u: User): void {
-  deleteTarget.value = u
-  showDeleteDialog.value = true
-}
-
-async function confirmDelete(): Promise<void> {
-  if (!deleteTarget.value) return
-  const ok = await usersStore.remove(deleteTarget.value.id)
-  if (ok) {
-    showDeleteDialog.value = false
-    deleteTarget.value = null
-    await usersStore.fetchAll()
-  }
-}
+const {
+  isOpen: showDeleteDialog,
+  target: deleteTarget,
+  prompt: promptDelete,
+  confirm: confirmDelete,
+} = useDeleteConfirm<User>(async (u) => {
+  const ok = await usersStore.remove(u.id)
+  if (ok) await usersStore.fetchAll()
+  return ok
+})
 
 // ── Unlock action ───────────────────────────────────────────────────────────
 

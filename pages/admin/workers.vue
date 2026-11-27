@@ -47,11 +47,18 @@ const { sortKey, sortDir, toggleSort, sorted, paginated, loadMore } =
 
 // ── Create / Edit modal ────────────────────────────────────────────────────
 
-const showModal = ref(false)
-const editing = ref<Worker | null>(null)
+interface WorkerForm {
+  name: string
+  email: string
+  phoneNumber: string
+  address: string
+  position: string
+  wagePerHour: number
+  dateOfBirth: string
+  servicesId: number[]
+}
 
-// Reactive form state bound to the modal inputs.
-const form = reactive({
+const blankWorker = (): WorkerForm => ({
   name: '',
   email: '',
   phoneNumber: '',
@@ -59,34 +66,20 @@ const form = reactive({
   position: '',
   wagePerHour: 0,
   dateOfBirth: '',
-  servicesId: [] as number[],
+  servicesId: [],
 })
 
-const saving = ref(false)
-
-// Client-side validation: name ≥ 10 chars, salary > 0, email present.
-const formValid = computed(
-  () => form.name.trim().length >= 10 && form.wagePerHour > 0 && form.email.trim() !== '',
-)
-
-function openCreate(): void {
-  editing.value = null
-  Object.assign(form, {
-    name: '',
-    email: '',
-    phoneNumber: '',
-    address: '',
-    position: '',
-    wagePerHour: 0,
-    dateOfBirth: '',
-    servicesId: [],
-  })
-  showModal.value = true
-}
-
-function openEdit(w: Worker): void {
-  editing.value = w
-  Object.assign(form, {
+const {
+  isOpen: showModal,
+  editing,
+  form,
+  saving,
+  openCreate,
+  openEdit,
+  submit,
+} = useCrudModal<Worker, WorkerForm>({
+  blank: blankWorker,
+  toForm: (w) => ({
     name: w.name,
     email: w.email,
     phoneNumber: w.phoneNumber,
@@ -95,9 +88,21 @@ function openEdit(w: Worker): void {
     wagePerHour: w.wagePerHour,
     dateOfBirth: w.dateOfBirth?.slice(0, 10) ?? '',
     servicesId: w.providedServices.map((s) => s.id),
-  })
-  showModal.value = true
-}
+  }),
+  persist: (row, draft) => {
+    // Empty-string dates break the .NET DateTime deserializer with a 400, so
+    // omit dateOfBirth entirely when the user did not fill it.
+    const { dateOfBirth, ...rest } = draft
+    const body: Partial<Worker> = dateOfBirth ? { ...rest, dateOfBirth } : rest
+    return row ? workersStore.update(row.id, body) : workersStore.create(body)
+  },
+  onSaved: () => workersStore.fetchAll(),
+})
+
+// Client-side validation: name ≥ 10 chars, salary > 0, email present.
+const formValid = computed(
+  () => form.name.trim().length >= 10 && form.wagePerHour > 0 && form.email.trim() !== '',
+)
 
 // Toggles a service ID in the servicesId array.
 function toggleService(id: number): void {
@@ -108,42 +113,24 @@ function toggleService(id: number): void {
   }
 }
 
+// Guard lives here, not on the button: the form can still submit with Enter.
 async function saveWorker(): Promise<void> {
   if (!formValid.value) return
-  saving.value = true
-  // Empty-string dates break the .NET DateTime deserializer with a 400, so
-  // omit dateOfBirth entirely when the user did not fill it.
-  const { dateOfBirth, ...rest } = form
-  const body: Partial<Worker> = dateOfBirth ? { ...rest, dateOfBirth } : rest
-  const ok = editing.value
-    ? await workersStore.update(editing.value.id, body)
-    : await workersStore.create(body)
-  saving.value = false
-  if (ok) {
-    showModal.value = false
-    await workersStore.fetchAll()
-  }
+  await submit()
 }
 
 // ── Delete confirmation ─────────────────────────────────────────────────────
 
-const showDeleteDialog = ref(false)
-const deleteTarget = ref<Worker | null>(null)
-
-function promptDelete(w: Worker): void {
-  deleteTarget.value = w
-  showDeleteDialog.value = true
-}
-
-async function confirmDelete(): Promise<void> {
-  if (!deleteTarget.value) return
-  const ok = await workersStore.remove(deleteTarget.value.id)
-  if (ok) {
-    showDeleteDialog.value = false
-    deleteTarget.value = null
-    await workersStore.fetchAll()
-  }
-}
+const {
+  isOpen: showDeleteDialog,
+  target: deleteTarget,
+  prompt: promptDelete,
+  confirm: confirmDelete,
+} = useDeleteConfirm<Worker>(async (w) => {
+  const ok = await workersStore.remove(w.id)
+  if (ok) await workersStore.fetchAll()
+  return ok
+})
 
 // ── Lifecycle ───────────────────────────────────────────────────────────────
 

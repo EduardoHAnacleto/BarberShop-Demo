@@ -31,22 +31,18 @@ function formatDate(iso: string): string {
 
 // ── Delete confirmation ─────────────────────────────────────────────────────
 
-const showDeleteDialog = ref(false)
-const deleteTarget = ref<{ id: number; workerName: string; customerName: string } | null>(null)
-
-function promptDelete(r: { id: number; workerName: string; customerName: string }): void {
-  deleteTarget.value = r
-  showDeleteDialog.value = true
+interface ReviewRow {
+  id: number
+  workerName: string
+  customerName: string
 }
 
-async function confirmDelete(): Promise<void> {
-  if (!deleteTarget.value) return
-  const ok = await reviewsStore.remove(deleteTarget.value.id)
-  if (ok) {
-    showDeleteDialog.value = false
-    deleteTarget.value = null
-  }
-}
+const {
+  isOpen: showDeleteDialog,
+  target: deleteTarget,
+  prompt: promptDelete,
+  confirm: confirmDelete,
+} = useDeleteConfirm<ReviewRow>((r) => reviewsStore.remove(r.id))
 
 useRealtimePage(() => reviewsStore.subscribeRealtime())
 

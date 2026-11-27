@@ -64,74 +64,67 @@ const { sortKey, sortDir, toggleSort, sorted, paginated, loadMore } =
 
 // ── Create / Edit modal ────────────────────────────────────────────────────
 
-const showModal = ref(false)
-const editing = ref<Customer | null>(null)
+interface CustomerForm {
+  name: string
+  email: string
+  phoneNumber: string
+  dateOfBirth: string
+}
 
-const form = reactive({
+const blankCustomer = (): CustomerForm => ({
   name: '',
   email: '',
   phoneNumber: '',
   dateOfBirth: '',
 })
 
-const saving = ref(false)
-
-// Client-side validation: name required.
-const formValid = computed(() => form.name.trim().length > 0)
-
-function openCreate(): void {
-  editing.value = null
-  Object.assign(form, { name: '', email: '', phoneNumber: '', dateOfBirth: '' })
-  showModal.value = true
-}
-
-function openEdit(c: Customer): void {
-  editing.value = c
-  Object.assign(form, {
+const {
+  isOpen: showModal,
+  editing,
+  form,
+  saving,
+  openCreate,
+  openEdit,
+  submit,
+} = useCrudModal<Customer, CustomerForm>({
+  blank: blankCustomer,
+  toForm: (c) => ({
     name: c.name,
     email: c.email,
     phoneNumber: c.phoneNumber,
     dateOfBirth: c.dateOfBirth?.slice(0, 10) ?? '',
-  })
-  showModal.value = true
-}
+  }),
+  persist: (row, draft) => {
+    // Empty-string dates break the .NET DateTime deserializer with a 400, so
+    // omit dateOfBirth entirely when the user did not fill it.
+    const { dateOfBirth, ...rest } = draft
+    const body: Partial<Customer> = dateOfBirth ? { ...rest, dateOfBirth } : rest
+    return row ? customersStore.update(row.id, body) : customersStore.create(body)
+  },
+  onSaved: () => customersStore.fetchAll(),
+})
 
+// Client-side validation: name required.
+const formValid = computed(() => form.name.trim().length > 0)
+
+// Guard lives here, not on the button: the form can still submit with Enter.
 async function saveCustomer(): Promise<void> {
   if (!formValid.value) return
-  saving.value = true
-  // Empty-string dates break the .NET DateTime deserializer with a 400, so
-  // omit dateOfBirth entirely when the user did not fill it.
-  const { dateOfBirth, ...rest } = form
-  const body: Partial<Customer> = dateOfBirth ? { ...rest, dateOfBirth } : rest
-  const ok = editing.value
-    ? await customersStore.update(editing.value.id, body)
-    : await customersStore.create(body)
-  saving.value = false
-  if (ok) {
-    showModal.value = false
-    await customersStore.fetchAll()
-  }
+  await submit()
 }
 
 // ── Delete confirmation ─────────────────────────────────────────────────────
 
-const showDeleteDialog = ref(false)
-const deleteTarget = ref<Customer | null>(null)
-
-function promptDelete(c: Customer): void {
-  deleteTarget.value = c
-  showDeleteDialog.value = true
-}
-
-async function confirmDelete(): Promise<void> {
-  if (!deleteTarget.value) return
-  const ok = await customersStore.remove(deleteTarget.value.id)
-  if (ok) {
-    showDeleteDialog.value = false
-    deleteTarget.value = null
-    await customersStore.fetchAll()
-  }
-}
+const {
+  isOpen: showDeleteDialog,
+  target: deleteTarget,
+  prompt: promptDelete,
+  confirm: confirmDelete,
+} = useDeleteConfirm<Customer>(async (c) => {
+  const ok = await customersStore.remove(c.id)
+  if (ok) await customersStore.fetchAll()
+  return ok
+})
 
 // Formats an ISO date string as "MMM DD, YYYY" — empty string for null/blank.
 function formatDob(iso: string | null | undefined): string {

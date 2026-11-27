@@ -42,73 +42,67 @@ const { sortKey, sortDir, toggleSort, sorted, paginated, loadMore } =
 
 // ── Create / Edit modal ────────────────────────────────────────────────────
 
-const showModal = ref(false)
-const editing = ref<Service | null>(null)
+interface ServiceForm {
+  name: string
+  description: string
+  duration: number
+  price: number
+}
 
-const form = reactive({
+const blankService = (): ServiceForm => ({
   name: '',
   description: '',
   duration: 0,
   price: 0,
 })
 
-const saving = ref(false)
+const {
+  isOpen: showModal,
+  editing,
+  form,
+  saving,
+  openCreate,
+  openEdit,
+  submit,
+} = useCrudModal<Service, ServiceForm>({
+  blank: blankService,
+  toForm: (s) => ({
+    name: s.name,
+    description: s.description,
+    duration: s.duration,
+    price: s.price,
+  }),
+  persist: (row, draft) =>
+    row
+      ? servicesStore.update(row.id, { ...draft })
+      : servicesStore.create({ ...draft }),
+  onSaved: () => servicesStore.fetchAll(),
+})
 
 // Client-side validation: name ≥ 3 chars, duration > 0, price > 0.
 const formValid = computed(
   () => form.name.trim().length >= 3 && form.duration > 0 && form.price > 0,
 )
 
-function openCreate(): void {
-  editing.value = null
-  Object.assign(form, { name: '', description: '', duration: 0, price: 0 })
-  showModal.value = true
-}
-
-function openEdit(s: Service): void {
-  editing.value = s
-  Object.assign(form, {
-    name: s.name,
-    description: s.description,
-    duration: s.duration,
-    price: s.price,
-  })
-  showModal.value = true
-}
-
+// The Save button is disabled while invalid, but the form can still be
+// submitted with Enter, so the guard stays here rather than on the button.
 async function saveService(): Promise<void> {
   if (!formValid.value) return
-  saving.value = true
-  const body: Partial<Service> = { ...form }
-  const ok = editing.value
-    ? await servicesStore.update(editing.value.id, body)
-    : await servicesStore.create(body)
-  saving.value = false
-  if (ok) {
-    showModal.value = false
-    await servicesStore.fetchAll()
-  }
+  await submit()
 }
 
 // ── Delete confirmation ─────────────────────────────────────────────────────
 
-const showDeleteDialog = ref(false)
-const deleteTarget = ref<Service | null>(null)
-
-function promptDelete(s: Service): void {
-  deleteTarget.value = s
-  showDeleteDialog.value = true
-}
-
-async function confirmDelete(): Promise<void> {
-  if (!deleteTarget.value) return
-  const ok = await servicesStore.remove(deleteTarget.value.id)
-  if (ok) {
-    showDeleteDialog.value = false
-    deleteTarget.value = null
-    await servicesStore.fetchAll()
-  }
-}
+const {
+  isOpen: showDeleteDialog,
+  target: deleteTarget,
+  prompt: promptDelete,
+  confirm: confirmDelete,
+} = useDeleteConfirm<Service>(async (s) => {
+  const ok = await servicesStore.remove(s.id)
+  if (ok) await servicesStore.fetchAll()
+  return ok
+})
 
 // Truncates a string to N characters, appending an ellipsis when cut.
 function truncate(text: string, max: number): string {

@@ -10,7 +10,17 @@ export function useDeleteConfirm<T>(remove: (target: T) => Promise<boolean>) {
   const target = ref<T | null>(null) as Ref<T | null>
   const deleting = ref(false)
 
-  const isOpen = computed(() => target.value !== null)
+  // Writable so it can be bound with v-model on the dialog. The dialog closes
+  // itself on Cancel, Escape and backdrop click, and each of those paths must
+  // drop the pending row — otherwise a later confirm would delete a target the
+  // operator thought they had dismissed. Writing `true` is meaningless without
+  // a row to act on, so only the close direction is honoured.
+  const isOpen = computed({
+    get: () => target.value !== null,
+    set: (open: boolean) => {
+      if (!open) cancel()
+    },
+  })
 
   function prompt(row: T): void {
     target.value = row
