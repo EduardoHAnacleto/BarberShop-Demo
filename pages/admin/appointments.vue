@@ -347,13 +347,19 @@ onMounted(() => {
           v-model="searchQuery"
           class="input pl-9"
           type="search"
+          aria-label="Search appointments"
           placeholder="Search customer, worker, service…"
           autocomplete="off"
         >
       </div>
 
-      <!-- Status filter -->
-      <select v-model="statusFilter" class="input w-40">
+      <!--
+        Status filter. The filter bar is laid out without visible labels, so
+        each control carries its own accessible name: a screen reader
+        otherwise announces these two selects as just "combo box", with the
+        current option as the only clue to what they filter.
+      -->
+      <select v-model="statusFilter" class="input w-40" aria-label="Filter by status">
         <option value="">All statuses</option>
         <option value="0">Scheduled</option>
         <option value="1">On Going</option>
@@ -363,17 +369,17 @@ onMounted(() => {
       </select>
 
       <!-- Worker filter -->
-      <select v-model="workerFilter" class="input w-44">
+      <select v-model="workerFilter" class="input w-44" aria-label="Filter by worker">
         <option :value="0">All workers</option>
         <option v-for="w in workersStore.items" :key="w.id" :value="w.id">{{ w.name }}</option>
       </select>
 
       <!-- Date range -->
       <div class="flex items-center gap-2">
-        <label class="label whitespace-nowrap">From</label>
-        <input v-model="dateStart" class="input w-36" type="date">
-        <label class="label whitespace-nowrap">To</label>
-        <input v-model="dateEnd" class="input w-36" type="date">
+        <label class="label whitespace-nowrap" for="filter-date-from">From</label>
+        <input id="filter-date-from" v-model="dateStart" class="input w-36" type="date">
+        <label class="label whitespace-nowrap" for="filter-date-to">To</label>
+        <input id="filter-date-to" v-model="dateEnd" class="input w-36" type="date">
       </div>
     </div>
 
@@ -400,11 +406,19 @@ onMounted(() => {
           <tr>
             <!-- Select-all checkbox -->
             <th scope="col" class="w-10">
+              <!--
+                Named explicitly: a bare checkbox in a table cell has no
+                accessible name at all, so every row announced as just
+                "checkbox" and the batch bar was unusable without sight of
+                the grid. The row ones borrow the customer's name, which is
+                the only thing distinguishing one row from the next.
+              -->
               <input
                 type="checkbox"
                 :checked="allSelected"
                 :indeterminate="selectedVisible.length > 0 && !allSelected"
                 class="accent-gold-500 w-4 h-4 cursor-pointer"
+                aria-label="Select all appointments"
                 @change="toggleAll"
               >
             </th>
@@ -456,6 +470,7 @@ onMounted(() => {
                 type="checkbox"
                 :checked="selected.includes(a.id)"
                 class="accent-gold-500 w-4 h-4 cursor-pointer"
+                :aria-label="`Select appointment for ${a.customerName}`"
                 @change="toggleRow(a.id)"
               >
             </td>

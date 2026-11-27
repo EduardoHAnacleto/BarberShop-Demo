@@ -41,6 +41,16 @@ const chartData = computed(() => {
   }
 })
 
+// Text alternative for the canvas. Totals per status rather than the full
+// 7×4 grid: a screen reader reads the label as one uninterrupted sentence,
+// and twenty-eight numbers in a row convey less than four.
+const chartSummary = computed(() => {
+  const totals = chartData.value.datasets.map(
+    (d) => `${d.label} ${d.data.reduce((a, b) => a + b, 0)}`,
+  )
+  return `Bar chart of appointments over the last 7 days. Totals: ${totals.join(', ')}.`
+})
+
 // Chart.js options: stacked, transparent background, colors follow the
 // active color mode (Chart.js draws to canvas, so it can't pick up CSS
 // variables — the grid/tick/legend colors are recomputed on theme change).
@@ -75,7 +85,13 @@ const chartOptions = computed(() => ({
     <h3 class="font-display text-lg text-primary mb-3">Appointments — last 7 days</h3>
     <div class="h-64">
       <ClientOnly>
-        <Bar :data="chartData" :options="chartOptions" />
+        <!--
+          vue-chartjs renders a <canvas role="img">, and a role="img" with no
+          accessible name is invisible to a screen reader: the whole chart
+          announced as nothing at all. The label carries the actual figures,
+          since the canvas itself conveys none of them.
+        -->
+        <Bar :data="chartData" :options="chartOptions" :aria-label="chartSummary" />
       </ClientOnly>
     </div>
   </div>

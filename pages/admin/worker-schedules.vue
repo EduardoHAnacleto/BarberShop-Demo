@@ -300,6 +300,7 @@ onMounted(() => {
                 :value="toInputTime(draft[row.day]?.openTime)"
                 class="input input-sm font-mono"
                 type="time"
+                :aria-label="`${DAY_LABELS[row.day]} opening time`"
                 @input="(e) => { draft[row.day]!.openTime = (e.target as HTMLInputElement).value; markDirty(row.day) }"
               >
             </td>
@@ -308,6 +309,7 @@ onMounted(() => {
                 :value="toInputTime(draft[row.day]?.closeTime)"
                 class="input input-sm font-mono"
                 type="time"
+                :aria-label="`${DAY_LABELS[row.day]} closing time`"
                 @input="(e) => { draft[row.day]!.closeTime = (e.target as HTMLInputElement).value; markDirty(row.day) }"
               >
             </td>
@@ -316,6 +318,7 @@ onMounted(() => {
                 :value="toInputTime(draft[row.day]?.breakStart)"
                 class="input input-sm font-mono"
                 type="time"
+                :aria-label="`${DAY_LABELS[row.day]} break start`"
                 @input="(e) => { draft[row.day]!.breakStart = (e.target as HTMLInputElement).value; markDirty(row.day) }"
               >
             </td>
@@ -324,6 +327,7 @@ onMounted(() => {
                 :value="toInputTime(draft[row.day]?.breakEnd)"
                 class="input input-sm font-mono"
                 type="time"
+                :aria-label="`${DAY_LABELS[row.day]} break end`"
                 @input="(e) => { draft[row.day]!.breakEnd = (e.target as HTMLInputElement).value; markDirty(row.day) }"
               >
             </td>

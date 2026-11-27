@@ -54,6 +54,15 @@ const chartData = computed(() => {
 const colorMode = useColorMode()
 const isDark = computed(() => colorMode.value === 'dark')
 
+// Text alternative for the canvas — the slice values, in order, since the
+// shape itself conveys nothing without sight of it.
+const chartSummary = computed(() => {
+  const entries = Object.entries(grouped.value)
+  if (entries.length === 0) return 'Doughnut chart of appointments per service. No data yet.'
+  const parts = entries.map(([name, count]) => `${name} ${count}`)
+  return `Doughnut chart of appointments per service: ${parts.join(', ')}.`
+})
+
 const chartOptions = computed(() => ({
   responsive: true,
   maintainAspectRatio: false,
@@ -81,7 +90,12 @@ const isEmpty = computed(() => Object.keys(grouped.value).length === 0)
     </div>
     <div v-else class="h-64">
       <ClientOnly>
-        <Doughnut :data="chartData" :options="chartOptions" />
+        <!--
+          vue-chartjs renders a <canvas role="img">; without a name that role
+          announces as nothing, so the chart simply did not exist for a screen
+          reader. The label carries the per-service counts the canvas cannot.
+        -->
+        <Doughnut :data="chartData" :options="chartOptions" :aria-label="chartSummary" />
       </ClientOnly>
     </div>
   </div>
