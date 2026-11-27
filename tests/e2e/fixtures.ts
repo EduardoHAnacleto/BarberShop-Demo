@@ -73,6 +73,11 @@ export class Fixtures {
     return { Authorization: `Bearer ${this.token}` }
   }
 
+  /** Admin auth headers, for requests a test issues directly. */
+  authHeaders(): Record<string, string> {
+    return this.headers
+  }
+
   /**
    * Re-authenticates after the shared token stops being accepted.
    *
@@ -163,6 +168,54 @@ export class Fixtures {
       wagePerHour: 30,
       ...overrides,
     })
+  }
+
+  /**
+   * Books an appointment directly, so a test can set up the state it needs
+   * without walking the booking wizard first.
+   *
+   * `scheduledFor` is naive wall-clock in the shop's zone — no Z, no offset.
+   * The API stores it as given, and sending a UTC instant here would land the
+   * booking at the wrong hour.
+   */
+  async appointment(scheduledFor: string, overrides: Record<string, unknown> = {}) {
+    return this.create<Created & { scheduledFor: string }>('/api/appointments', {
+      customerId: 1,
+      workerId: 1,
+      serviceId: 1,
+      scheduledFor,
+      status: 0,
+      ...overrides,
+    })
+  }
+
+  /**
+   * POST an appointment and hand back the raw response, errors included.
+   *
+   * A successful booking is registered for cleanup just like one made through
+   * the factory. Without that the winner of a race test survived the run and
+   * blocked the slot for the next one — the retry then saw both requests
+   * refused, which looks like the guard over-rejecting rather than leftover
+   * state.
+   */
+  async tryBook(body: Record<string, unknown>) {
+    const res = await this.authed((headers) =>
+      this.request.post(`${API_URL}/api/appointments`, { data: body, headers }))
+
+    if (res.status() === 201) {
+      // APIResponse buffers its body, so reading it here does not consume it
+      // for the caller.
+      const created = await res.json() as { id: number }
+      this.track('/api/appointments', created.id)
+    }
+
+    return res
+  }
+
+  /** PUT an appointment and hand back the raw response, errors included. */
+  async tryReschedule(id: number, body: Record<string, unknown>) {
+    return this.authed((headers) =>
+      this.request.put(`${API_URL}/api/appointments/${id}`, { data: body, headers }))
   }
 
   /**
