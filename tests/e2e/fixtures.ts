@@ -257,6 +257,39 @@ export class Fixtures {
   }
 }
 
+/**
+ * Signs a page in as any account by seeding its session cookie.
+ *
+ * Tokens are cached per email for the life of the process. The auth endpoint
+ * allows 30 requests per minute per IP, and specs that drove the login form
+ * once per test burned through that partway into a full run: the submit came
+ * back throttled, the page stayed on /login, and the failure surfaced as a
+ * navigation timeout with nothing wrong where it was reported.
+ *
+ * The login form itself is covered by auth.spec.ts. Everywhere else, signing
+ * in is setup, not the thing under test.
+ */
+const tokenCache = new Map<string, string>()
+
+export async function seedSession(
+  page: Page,
+  creds: { email: string; password: string },
+): Promise<void> {
+  let token = tokenCache.get(creds.email)
+
+  if (!token) {
+    const ctx = await playwrightRequest.newContext()
+    const res = await ctx.post(`${API_URL}/api/auth/login`, { data: creds })
+    if (!res.ok()) throw new Error(`login for ${creds.email} failed: ${res.status()}`)
+    token = (await res.json()).token as string
+    tokenCache.set(creds.email, token)
+    await ctx.dispose()
+  }
+
+  const origin = new URL(page.url() === 'about:blank' ? BASE_URL : page.url()).origin
+  await page.context().addCookies([{ name: 'bs_token', value: token, url: origin }])
+}
+
 interface AppFixtures {
   /** API request context already carrying an admin bearer token. */
   api: Fixtures

@@ -9,7 +9,7 @@
 //   Admin  : admin@barbershop.com          / Admin@123
 //   Worker : james.carter@barbershop.com   / Worker@123   (many appointments)
 //   Client : emily.johnson@example.com     / Client@123
-import { test, expect } from '@playwright/test'
+import { test, expect, seedSession } from './fixtures'
 
 const ADMIN = { email: 'admin@barbershop.com', password: 'Admin@123' }
 const WORKER = { email: 'james.carter@barbershop.com', password: 'Worker@123' }
@@ -44,20 +44,19 @@ async function loginVia(
   page: import('@playwright/test').Page,
   path: '/login' | '/staff-login',
   creds: { email: string; password: string },
-  staffRole?: 'Worker' | 'Admin',
+  _staffRole?: 'Worker' | 'Admin',
 ): Promise<void> {
+  // Seeds the session rather than driving the form. This spec signs in
+  // fifteen times, and the auth endpoint allows 30 requests per minute per
+  // IP — alongside the rest of the suite that budget ran out partway through
+  // a run, the submit came back throttled, the page stayed on /login, and the
+  // failure read as a navigation timeout somewhere unrelated. seedSession
+  // caches one token per account for the whole process.
+  //
+  // The login form is covered by auth.spec.ts; here signing in is setup.
   await page.goto(path)
-  // /staff-login gates the form behind a role card ("Who are you?").
-  if (path === '/staff-login' && staffRole) {
-    await page.getByRole('button', { name: new RegExp(staffRole) }).click()
-  }
-  // The two pages use different input ids (#email vs #staff-email); target the
-  // fields by their accessible label instead so the helper works on both.
-  await page.getByLabel('Email').fill(creds.email)
-  await page.getByLabel('Password', { exact: true }).fill(creds.password)
-  await page.click('button[type="submit"]')
-  // Wait until we are no longer on the login page (auth committed).
-  await page.waitForURL((url) => !url.pathname.includes('login'), { timeout: 15_000 })
+  await seedSession(page, creds)
+  await page.goto(creds === ADMIN ? '/admin' : '/')
 }
 
 // ── 1.1 — client/worker portals load (previously broke on /users/{id} 403) ──
