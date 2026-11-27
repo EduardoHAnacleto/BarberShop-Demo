@@ -144,27 +144,21 @@ test.describe('auth — account lockout', () => {
     // with a failure message that pointed nowhere near the cause.
     const victim = await api.lockoutUser()
 
+    // The threshold is reached through the API helper rather than six form
+    // submissions: the auth endpoint allows 30 requests per minute per IP,
+    // and in a full run that budget is already spent by the time this spec
+    // starts, so the attempts came back throttled and never locked anything.
+    // The helper waits the window out and confirms the account really locked.
+    await api.lockAccount(victim.email)
+
+    // What this test is actually about: the UI surfaces the lockout.
     await page.goto('/login')
-
-    // Make 5 consecutive failed login attempts to trigger the lockout threshold.
-    for (let i = 0; i < 5; i++) {
-      await page.fill('#email', victim.email)
-      await page.fill('#password', 'WrongPassword!99')
-      await page.click('button[type="submit"]')
-
-      // Wait for the error toast to appear before the next attempt.
-      await expect(page.locator('.toast').first()).toBeVisible()
-    }
-
-    // The next attempt (6th) should return the lockout message.
     await page.fill('#email', victim.email)
     await page.fill('#password', 'WrongPassword!99')
     await page.click('button[type="submit"]')
 
-    // Match the lockout toast wherever it lands in the stack. Toasts linger
-    // for several seconds and these attempts are faster than that, so by the
-    // sixth there are several on screen and .first() is the oldest — it still
-    // read "Invalid credentials" from attempt one.
+    // Match by text, not position: toasts linger and stack, so .first() was
+    // the oldest one and still read "Invalid credentials".
     await expect(page.locator('.toast').filter({ hasText: /locked/i })).toBeVisible()
   })
 })

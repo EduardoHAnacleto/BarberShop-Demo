@@ -20,12 +20,11 @@ const kpiCards = (page: import('@playwright/test').Page) =>
 test.describe('mobile (375px)', () => {
   test.use({ viewport: { width: 375, height: 812 } })
 
-  test.beforeEach(async ({ adminPage: page }) => {
-    await page.goto('/login')
-    await page.fill('input[type="email"]', 'admin@barbershop.com')
-    await page.fill('input[type="password"]', 'Admin@123')
-    await page.click('button[type="submit"]')
-    await page.waitForURL('/admin')
+  // adminPage seeds the session cookie and lands on /admin; the manual form
+  // login these blocks used to repeat now redirects straight past the form,
+  // so filling it waits forever.
+  test.beforeEach(async ({ adminPage }) => {
+    await adminPage.waitForSelector('[data-testid="admin-sidebar"]')
   })
 
   test('sidebar is hidden and hamburger button is visible', async ({ page }) => {
@@ -75,12 +74,11 @@ test.describe('mobile (375px)', () => {
 test.describe('tablet (768px)', () => {
   test.use({ viewport: { width: 768, height: 1024 } })
 
-  test.beforeEach(async ({ adminPage: page }) => {
-    await page.goto('/login')
-    await page.fill('input[type="email"]', 'admin@barbershop.com')
-    await page.fill('input[type="password"]', 'Admin@123')
-    await page.click('button[type="submit"]')
-    await page.waitForURL('/admin')
+  // adminPage seeds the session cookie and lands on /admin; the manual form
+  // login these blocks used to repeat now redirects straight past the form,
+  // so filling it waits forever.
+  test.beforeEach(async ({ adminPage }) => {
+    await adminPage.waitForSelector('[data-testid="admin-sidebar"]')
   })
 
   test('hamburger is hidden and sidebar is visible at tablet width', async ({ page }) => {
@@ -107,12 +105,11 @@ test.describe('tablet (768px)', () => {
 test.describe('desktop (1280px)', () => {
   test.use({ viewport: { width: 1280, height: 800 } })
 
-  test.beforeEach(async ({ adminPage: page }) => {
-    await page.goto('/login')
-    await page.fill('input[type="email"]', 'admin@barbershop.com')
-    await page.fill('input[type="password"]', 'Admin@123')
-    await page.click('button[type="submit"]')
-    await page.waitForURL('/admin')
+  // adminPage seeds the session cookie and lands on /admin; the manual form
+  // login these blocks used to repeat now redirects straight past the form,
+  // so filling it waits forever.
+  test.beforeEach(async ({ adminPage }) => {
+    await adminPage.waitForSelector('[data-testid="admin-sidebar"]')
   })
 
   test('sidebar is expanded and hamburger is hidden at desktop width', async ({ page }) => {
@@ -143,12 +140,11 @@ test.describe('desktop (1280px)', () => {
 test.describe('wide (1920px)', () => {
   test.use({ viewport: { width: 1920, height: 1080 } })
 
-  test.beforeEach(async ({ adminPage: page }) => {
-    await page.goto('/login')
-    await page.fill('input[type="email"]', 'admin@barbershop.com')
-    await page.fill('input[type="password"]', 'Admin@123')
-    await page.click('button[type="submit"]')
-    await page.waitForURL('/admin')
+  // adminPage seeds the session cookie and lands on /admin; the manual form
+  // login these blocks used to repeat now redirects straight past the form,
+  // so filling it waits forever.
+  test.beforeEach(async ({ adminPage }) => {
+    await adminPage.waitForSelector('[data-testid="admin-sidebar"]')
   })
 
   test('no horizontal overflow on admin dashboard at 1920px', async ({ page }) => {
