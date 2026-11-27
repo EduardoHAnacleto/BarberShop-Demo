@@ -209,9 +209,9 @@ function submit(): void {
            provides personal data (name/email/phone). -->
       <p class="text-center text-xs text-muted">
         {{ $t('legal.agreeBookingPrefix') }}
-        <NuxtLink :to="localePath('/terms')" class="text-gold-400 hover:underline">{{ $t('legal.terms.title') }}</NuxtLink>
+        <NuxtLink :to="localePath('/terms')" class="text-gold-400 underline">{{ $t('legal.terms.title') }}</NuxtLink>
         {{ $t('legal.agreeAnd') }}
-        <NuxtLink :to="localePath('/privacy')" class="text-gold-400 hover:underline">{{ $t('legal.privacy.title') }}</NuxtLink>.
+        <NuxtLink :to="localePath('/privacy')" class="text-gold-400 underline">{{ $t('legal.privacy.title') }}</NuxtLink>.
       </p>
     </form>
   </div>

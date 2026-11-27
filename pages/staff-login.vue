@@ -193,7 +193,7 @@ async function handleLogin(): Promise<void> {
       <!-- Back to client login. -->
       <p class="text-center text-sm text-muted mt-6">
         {{ $t('staffLogin.lookingForClientArea') }}
-        <NuxtLink to="/login" class="text-gold-400 hover:underline ml-1">{{ $t('staffLogin.signInHere') }}</NuxtLink>
+        <NuxtLink to="/login" class="text-gold-400 underline ml-1">{{ $t('staffLogin.signInHere') }}</NuxtLink>
       </p>
     </div>
   </div>

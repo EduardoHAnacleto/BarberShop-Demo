@@ -436,7 +436,7 @@ onMounted(loadData)
             <h3 class="font-display text-lg text-primary mb-3">{{ $t('myAccount.upcomingAndOngoing') }}</h3>
             <p v-if="activeAppointments.length === 0" class="text-muted text-sm py-4">
               {{ $t('myAccount.noUpcoming') }}
-              <NuxtLink to="/book" class="text-gold-400 hover:underline ml-1">{{ $t('myAccount.bookOneNow') }}</NuxtLink>
+              <NuxtLink to="/book" class="text-gold-400 underline ml-1">{{ $t('myAccount.bookOneNow') }}</NuxtLink>
             </p>
             <div v-else class="space-y-3">
               <ClientAppointmentCard

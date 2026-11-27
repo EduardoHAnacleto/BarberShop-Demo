@@ -74,7 +74,7 @@ async function handleSubmit(): Promise<void> {
 
       <p class="text-center text-sm text-muted mt-5">
         {{ $t('forgotPassword.rememberedIt') }}
-        <NuxtLink to="/login" class="text-gold-400 hover:underline ml-1">{{ $t('forgotPassword.backToSignIn') }}</NuxtLink>
+        <NuxtLink to="/login" class="text-gold-400 underline ml-1">{{ $t('forgotPassword.backToSignIn') }}</NuxtLink>
       </p>
     </div>
   </div>

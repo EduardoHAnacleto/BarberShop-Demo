@@ -222,14 +222,14 @@ async function handleRegister(): Promise<void> {
              point for a registered client's personal data. -->
         <p class="text-center text-xs text-muted mt-4">
           {{ $t('legal.agreeRegisterPrefix') }}
-          <NuxtLink :to="localePath('/terms')" class="text-gold-400 hover:underline">{{ $t('legal.terms.title') }}</NuxtLink>
+          <NuxtLink :to="localePath('/terms')" class="text-gold-400 underline">{{ $t('legal.terms.title') }}</NuxtLink>
           {{ $t('legal.agreeAnd') }}
-          <NuxtLink :to="localePath('/privacy')" class="text-gold-400 hover:underline">{{ $t('legal.privacy.title') }}</NuxtLink>.
+          <NuxtLink :to="localePath('/privacy')" class="text-gold-400 underline">{{ $t('legal.privacy.title') }}</NuxtLink>.
         </p>
 
         <p class="text-center text-sm text-muted mt-6">
           {{ $t('register.alreadyHaveAccount') }}
-          <NuxtLink to="/login" class="text-gold-400 hover:underline ml-1">{{ $t('login.signIn') }}</NuxtLink>
+          <NuxtLink to="/login" class="text-gold-400 underline ml-1">{{ $t('login.signIn') }}</NuxtLink>
         </p>
         <p class="text-center text-sm text-muted mt-2">
           <NuxtLink to="/" class="text-secondary hover:text-primary transition-colors">← {{ $t('common.backToHome') }}</NuxtLink>

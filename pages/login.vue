@@ -240,14 +240,20 @@ onUnmounted(stopGsiPolling)
         </NuxtLink>
       </div>
 
-      <!-- Links for clients: register or switch to staff login. -->
+      <!--
+        Underlined at rest, not only on hover. These sit inside a sentence, so
+        colour alone is the only thing separating link from prose for anyone
+        who cannot distinguish the gold — which is what axe's
+        link-in-text-block rule objects to. Standalone links elsewhere (nav
+        items, buttons) are not in a text block and do not need this.
+      -->
       <p class="text-center text-sm text-muted mt-3">
         {{ $t('login.noAccount') }}
-        <NuxtLink to="/register" class="text-gold-400 hover:underline ml-1">{{ $t('nav.register') }}</NuxtLink>
+        <NuxtLink to="/register" class="text-gold-400 underline ml-1">{{ $t('nav.register') }}</NuxtLink>
       </p>
       <p class="text-center text-sm text-muted mt-2">
         {{ $t('login.areYouStaff') }}
-        <NuxtLink to="/staff-login" class="text-gold-400 hover:underline ml-1">{{ $t('nav.staffLogin') }}</NuxtLink>
+        <NuxtLink to="/staff-login" class="text-gold-400 underline ml-1">{{ $t('nav.staffLogin') }}</NuxtLink>
       </p>
 
       <!-- Divider and Google sign-in are hidden when no client ID is configured. -->
