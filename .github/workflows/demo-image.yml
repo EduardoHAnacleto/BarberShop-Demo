@@ -1,12 +1,8 @@
 name: Demo image
 
 # Publishes the Portfolio demo API image to GitHub Container Registry for
-# linux/amd64 and linux/arm64 (AWS Graviton). Uses only the built-in
-# GITHUB_TOKEN — no registry secrets, nothing outside this repository.
-#
-# The Dockerfile cross-compiles in the SDK stage (BUILDPLATFORM/TARGETARCH)
-# and the runtime stage has no RUN steps, so the arm64 image builds without
-# QEMU emulation.
+# linux/amd64 — the demo host is an x86 EC2 instance (t3/t3a). Uses only the
+# built-in GITHUB_TOKEN — no registry secrets, nothing outside this repository.
 on:
   push:
     branches: [main]
@@ -48,12 +44,12 @@ jobs:
             type=sha,format=short
             type=semver,pattern={{version}}
 
-      - name: Build and push (amd64 + arm64)
+      - name: Build and push (linux/amd64)
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ./Dockerfile
-          platforms: linux/amd64,linux/arm64
+          platforms: linux/amd64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

@@ -28,6 +28,11 @@ which is dropped two minutes later. All dates are relative to the shop's
 current time, so the demo always shows the last four weeks of history and the
 next two weeks of bookings.
 
+With a stable `DEMO_JWT_KEY`, a signed-in demo login stays signed in across
+resets and container restarts: its id and security stamp are seeded identically
+every time. Accounts visitors registered themselves are removed by a reset, so
+their tokens stop working.
+
 ### Demo data
 
 - 3 barbers (Mia is off on Saturdays, Liam on Mondays), 6 services, 8 customers
@@ -70,7 +75,7 @@ ASPNETCORE_ENVIRONMENT=Portfolio ConnectionStrings__Redis=localhost:6379 \
 | Variable | Default | Meaning |
 |---|---|---|
 | `DEMO_API_PORT` | `5180` | Host port (bound to 127.0.0.1) |
-| `DEMO_JWT_KEY` | random per start | JWT signing key, ≥ 32 chars. Set it to keep sessions across restarts |
+| `DEMO_JWT_KEY` | random per start | JWT signing key, ≥ 32 chars — generate with `openssl rand -base64 64 \| tr -d '\n'`. Set it (in `.env`) to keep sessions across restarts and resets |
 | `DEMO_CORS_ALLOWED_ORIGINS` | `localhost:3000`, `:3001`, `:3010` | Comma-separated origins of the frontend and PortfolioHub |
 | `DEMO_RESET_INTERVAL_HOURS` | `6` | `0` disables scheduled resets |
 | `DEMO_SHOP_TIMEZONE` | `Pacific/Auckland` | Shop-local clock for bookings |
@@ -88,8 +93,9 @@ container runs elsewhere.
   trusted in Portfolio mode, so the per-IP auth rate limit sees the real
   visitor and the request scheme is `https`.
 - Add the frontend's and PortfolioHub's HTTPS origins to `DEMO_CORS_ALLOWED_ORIGINS`.
-- The image is multi-arch (`linux/amd64`, `linux/arm64`): `.github/workflows/demo-image.yml`
-  publishes `ghcr.io/<owner>/barbershop-demo-api` on every push to `main`.
+- The image targets x86 (`linux/amd64`, e.g. an EC2 t3/t3a instance):
+  `.github/workflows/demo-image.yml` publishes `ghcr.io/<owner>/barbershop-demo-api`
+  on every push to `main`.
 
 ## Frontend integration
 

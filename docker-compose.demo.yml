@@ -36,14 +36,17 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      platforms: [linux/amd64]
+    # The demo host is x86 (EC2 t3/t3a); no ARM build.
+    platform: linux/amd64
     image: barbershop-demo-api:local
     environment:
       ASPNETCORE_ENVIRONMENT: Portfolio
       ASPNETCORE_URLS: http://+:8080
       ConnectionStrings__Redis: redis:6379
-      # Empty → a random signing key per container start (sessions end on
-      # restart). Deliberately not JWT_KEY, so the full stack's .env value
-      # is never picked up by accident.
+      # Set DEMO_JWT_KEY in .env (see .env.example) so sessions survive
+      # restarts and resets; empty → a random key per container start.
+      # Deliberately not JWT_KEY, so the full stack's value is never reused.
       Jwt__Key: ${DEMO_JWT_KEY:-}
       # Comma-separated. Empty → localhost:3000/3001 (frontend) and :3010
       # (PortfolioHub).
