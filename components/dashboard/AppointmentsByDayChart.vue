@@ -1,6 +1,9 @@
 <script setup lang="ts">
 // Stacked bar chart showing appointment counts per status across the last
 // 7 days. Pure presentational component: takes raw appointments and renders.
+// Registers the Chart.js pieces this chart draws with. See utils/chartSetup.ts
+// for why that is here and not in a plugin.
+import '~/utils/chartSetup'
 import { Bar } from 'vue-chartjs'
 import dayjs from 'dayjs'
 import { AppointmentStatus } from '~/types'

@@ -1,5 +1,8 @@
 <script setup lang="ts">
 // Doughnut chart showing the distribution of appointments across services.
+// Registers the Chart.js pieces this chart draws with. See utils/chartSetup.ts
+// for why that is here and not in a plugin.
+import '~/utils/chartSetup'
 import { Doughnut } from 'vue-chartjs'
 import type { Appointment } from '~/types'
 import { groupByService } from '~/utils/dashboardAggregations'
