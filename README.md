@@ -101,6 +101,20 @@ Starts the complete environment on <http://localhost>, seeding a demo database
 on first run. `deploy/new-client.ps1` generates the two secrets automatically
 when provisioning a client instance.
 
+Or download and run the published image directly:
+
+```bash
+docker run -d --name barbershop-full ghcr.io/eduardohanacleto/barbershop-full:1.0.0
+```
+
+and later access the website at <http://localhost>.
+
+> **The published `1.0.0` tag predates this branch.** It does not carry the
+> fixes here — the guard that refuses a time already past, the database key
+> that stops double-booking under concurrency, or the input validation
+> layer. Use it to see the app; build from source, or publish a new tag, to
+> run it.
+
 > **Serving on plain `localhost`?** `docker-compose.yml` builds the frontend
 > against `https://${DOMAIN}`, and the proxy serves plain HTTP on port 80 — the
 > certificate lives at Cloudflare, not here. On `localhost` there is no
@@ -162,6 +176,7 @@ the server's address from reaching it directly on port 80. Restrict the
 firewall to Cloudflare's ranges so the CDN is the only way in.
 
 ---
+
 
 # 🏗 Architecture
 
