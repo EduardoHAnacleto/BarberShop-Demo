@@ -39,6 +39,9 @@ export default defineNuxtConfig({
   // First-party modules required by Sprint 1 onward.
   modules: [
     '@nuxtjs/tailwindcss',
+    // After Tailwind: it resolves fonts from the CSS Tailwind generates, and a
+    // family it never sees there is silently left to the system font.
+    '@nuxt/fonts',
     '@pinia/nuxt',
     '@vueuse/nuxt',
     '@nuxtjs/color-mode',
@@ -166,6 +169,63 @@ export default defineNuxtConfig({
     compressPublicAssets: { gzip: true, brotli: true },
   },
 
+  // Self-hosted web fonts.
+  //
+  // They came from a Google Fonts stylesheet in <head>, which was the single
+  // biggest render-blocking cost on the landing page: 1.3 KB of CSS holding
+  // first paint for about a second. The bytes were never the problem — the
+  // connection chain was. DNS, TCP and TLS to fonts.googleapis.com before
+  // anything could paint, then a second origin, fonts.gstatic.com, for the
+  // files that stylesheet named. @nuxt/fonts downloads the same files at build
+  // time and serves them from this origin, so neither connection happens, and
+  // no visitor's address is sent to Google to fetch a typeface.
+  //
+  // It also generates metric-adjusted fallbacks (fontaine): Georgia and the
+  // system sans are resized to match Playfair Display and DM Sans, so the swap
+  // from fallback to web font does not shift the layout.
+  fonts: {
+    defaults: {
+      // Upright only. The old request asked for Playfair Display 400 italic,
+      // which nothing renders — the one italic class in the app is
+      // `not-italic`.
+      styles: ['normal'],
+      // Every subset, each behind a unicode-range so the browser downloads one
+      // only when the text on the page needs it — which is how the Google
+      // stylesheet behaved. That matters for typed names as much as for the two
+      // UI locales: a shop in Aotearoa will have Māori names with macrons,
+      // which live in latin-ext.
+      //
+      // Latin is listed FIRST, and the order is load-bearing. This version of
+      // the module preloads exactly one face per family — the first one it
+      // resolves — and faces come out in subset order. The module's default
+      // list puts latin-ext ahead of latin, so it preloaded a 17.8 KB file no
+      // English or Portuguese page uses, while the latin face that every page
+      // does use went unpreloaded.
+      subsets: ['latin', 'latin-ext', 'vietnamese', 'cyrillic', 'cyrillic-ext', 'greek', 'greek-ext'],
+    },
+    families: [
+      // Resolved from Fontsource, not Google, for the shape of what each
+      // returns — the files are the same OFL fonts either way.
+      //
+      // The Google provider in this version (@nuxt/fonts 0.11.4, the last one
+      // that runs on Nuxt 3) queries Google twice, with a modern user agent
+      // and an ancient one, and emits both answers. The variable woff2 faces
+      // came out with no font-weight, the legacy .woff ones with explicit
+      // weights — and the browser's font matching picks the exact-weight face,
+      // so it downloaded the .woff every time. Measured on the landing page:
+      // about 170 KB of fonts, against roughly 90 KB from Google directly.
+      // Fontsource returns woff2 only, with the variable face's full weight
+      // range declared, so the variable file is the one that matches.
+      //
+      // Preloaded, because headings and body text are the first paint.
+      { name: 'Playfair Display', provider: 'fontsource', weights: ['400 700'], preload: true },
+      { name: 'DM Sans', provider: 'fontsource', weights: ['300 500'], preload: true },
+      // Not preloaded: prices and times, small, and a preload competes for the
+      // same bandwidth as the two above.
+      { name: 'DM Mono', provider: 'fontsource', weights: [400, 500] },
+    ],
+  },
+
   css: ['~/assets/css/global.css'],
 
   // Document head: charset, viewport, theme color, manifest link, the three
@@ -184,13 +244,8 @@ export default defineNuxtConfig({
       ],
       link: [
         { rel: 'manifest', href: '/manifest.json' },
-        { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
-        { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' },
-        {
-          rel: 'stylesheet',
-          href:
-            'https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,600;0,700;1,400&family=DM+Sans:wght@300;400;500&family=DM+Mono:wght@400;500&display=swap',
-        },
+        // No Google Fonts stylesheet: the fonts are self-hosted by @nuxt/fonts,
+        // configured under `fonts` below.
       ],
       // No global scripts. Google Identity Services used to be injected here,
       // so every page downloaded 96 KB of it — 81 KB never run, measured on the
@@ -283,13 +338,18 @@ export default defineNuxtConfig({
             cacheableResponse: { statuses: [200] },
           },
         },
-        // Strategy for Google Fonts: cache-first, 1-year TTL.
+        // Web fonts: cache-first, one year. Self-hosted under /_fonts/ by
+        // @nuxt/fonts — this rule used to match fonts.googleapis.com and
+        // fonts.gstatic.com, which nothing requests any more, and it is what
+        // gave the fonts offline support: .woff2 is not in the precache, whose
+        // default glob is js, css and html. The file names are content
+        // hashes, so a cached copy can never be stale.
         {
-          urlPattern: /^https:\/\/fonts\.(googleapis|gstatic)\.com\/.*/i,
+          urlPattern: /\/_fonts\/.+\.(?:woff2?|ttf|otf)$/i,
           handler: 'CacheFirst',
           options: {
-            cacheName: 'google-fonts',
-            expiration: { maxAgeSeconds: 60 * 60 * 24 * 365 },
+            cacheName: 'fonts',
+            expiration: { maxEntries: 30, maxAgeSeconds: 60 * 60 * 24 * 365 },
           },
         },
         // Strategy for static images: cache-first, 50 entries max.
