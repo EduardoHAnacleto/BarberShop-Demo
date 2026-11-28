@@ -14,6 +14,10 @@ const i18nHead = useLocaleHead()
 // that set their own title (e.g. /privacy) still win over this default.
 const { shopName } = useShopIdentity()
 
+// Portfolio demo build only (nuxt.config.ts isDemo): the demo-logins panel
+// replaces the service-worker update prompt (no service worker there).
+const demoMode = !!useRuntimeConfig().public.demoMode
+
 useHead(() => ({
   title: shopName.value,
   htmlAttrs: { lang: i18nHead.value.htmlAttrs?.lang },
@@ -26,7 +30,8 @@ useHead(() => ({
   <!-- Service-worker update banner — rendered above every page. ClientOnly
        since useRegisterSW touches `navigator`, which doesn't exist in SSR. -->
   <ClientOnly>
-    <UiUpdatePrompt />
+    <DemoBanner v-if="demoMode" />
+    <UiUpdatePrompt v-else />
   </ClientOnly>
   <!-- NuxtLayout wraps the active page in the layout selected by the route. -->
   <NuxtLayout>

@@ -327,3 +327,22 @@ export interface ApiError {
   message: string
   statusCode: number
 }
+
+/** A shared login of the Portfolio demo API (GET /api/demo). */
+export interface DemoAccount {
+  email: string
+  password: string
+  /** API role name: 'Admin' | 'User' (barber) | 'Client'. */
+  role: string
+  description: string
+}
+
+/** GET /api/demo — only served by the API's Portfolio environment. */
+export interface DemoInfo {
+  mode: string
+  database: string
+  resetIntervalHours: number | null
+  lastResetUtc: string | null
+  nextResetUtc: string | null
+  accounts: DemoAccount[]
+}

@@ -28,6 +28,7 @@ import type {
   RecurringAppointmentResult,
   WaitlistEntry,
   WaitlistRequest,
+  DemoInfo,
 } from '~/types'
 
 // Module-level singleton — client-side only (see useApi() below). A Nitro
@@ -288,6 +289,12 @@ export function useApi() {
       all: () => get<WaitlistEntry[]>('/api/waitlist/all'),
       // Removes the caller's own entry (or, for an Admin, any entry).
       remove: (id: number) => del<null>(`/api/waitlist/${id}`),
+    },
+
+    // Portfolio demo API only (ASPNETCORE_ENVIRONMENT=Portfolio): shared
+    // logins and the next data reset. 404 on a regular API.
+    demo: {
+      info: () => get<DemoInfo>('/api/demo'),
     },
   }
 
