@@ -194,6 +194,18 @@ public class DemoDataSeederTests
     }
 
     [Fact]
+    public async Task Demo_logins_get_the_same_id_and_stamp_on_every_seed_so_sessions_survive_resets()
+    {
+        await using var first = await SeededAsync(new DateTime(2026, 11, 25, 10, 0, 0));
+        await using var second = await SeededAsync(new DateTime(2026, 12, 3, 15, 0, 0));
+
+        var a = await first.Users.OrderBy(u => u.Id).Select(u => new { u.Id, u.Email, u.SecurityStamp }).ToListAsync();
+        var b = await second.Users.OrderBy(u => u.Id).Select(u => new { u.Id, u.Email, u.SecurityStamp }).ToListAsync();
+
+        b.Should().BeEquivalentTo(a, o => o.WithStrictOrdering());
+    }
+
+    [Fact]
     public async Task Bookings_respect_opening_hours_and_never_double_book_a_barber()
     {
         var now = new DateTime(2026, 11, 25, 10, 0, 0);

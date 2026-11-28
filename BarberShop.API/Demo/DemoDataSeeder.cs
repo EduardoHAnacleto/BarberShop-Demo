@@ -326,7 +326,18 @@ public static class DemoDataSeeder
             IsActive = true,
             Worker = worker,
             Customer = customer,
+            SecurityStamp = StableSecurityStamp(account.Email),
         };
+
+    // Demo accounts get the same security stamp on every seed, so with a
+    // stable Jwt__Key their sessions survive a scheduled reset or a container
+    // restart (ids are stable too — the seed order is fixed). The stamp is a
+    // revocation marker, not a secret: forging a token still needs the key.
+    // Accounts visitors register keep random stamps and vanish on reset.
+    private static string StableSecurityStamp(string email)
+        => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes("barbershop-demo-stamp:" + email)))
+            [..32].ToLowerInvariant();
 
     private static Appointment NewAppointment(
         Worker worker, Customer customer, Service service, DateTime start, Status status, DateTime utcNow)
