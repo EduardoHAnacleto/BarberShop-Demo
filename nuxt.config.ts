@@ -149,6 +149,23 @@ export default defineNuxtConfig({
   },
 
   // Global CSS that defines the design system (S1.2 will populate this).
+  // Pre-compress the built assets so the Nitro server can serve them
+  // compressed on its own.
+  //
+  // nginx now gzips everything in front of this (see nginx/nginx.conf), which
+  // is what production visitors go through — but not everything does. The CI
+  // Lighthouse job serves `nuxt preview` and measures it directly, with no
+  // proxy in the picture, so without this it keeps scoring an uncompressed
+  // build and the performance gate reports a problem that production does not
+  // have. It is also the fallback for any deployment that puts something other
+  // than this nginx in front, or nothing at all.
+  //
+  // Build-time, so there is no per-request CPU cost: .gz and .br files are
+  // written next to each asset and served when the client accepts them.
+  nitro: {
+    compressPublicAssets: { gzip: true, brotli: true },
+  },
+
   css: ['~/assets/css/global.css'],
 
   // Document head: charset, viewport, theme color, manifest link, the three
