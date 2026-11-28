@@ -22,6 +22,11 @@ public static class OpenTelemetryExtensions
         var otlpEndpoint = configuration["OpenTelemetry:OtlpEndpoint"]
             ?? "http://localhost:4317";
 
+        // An explicitly empty endpoint turns OTLP export off (the Portfolio
+        // demo has no collector). Previously an empty value made new Uri("")
+        // throw at startup, so no existing configuration depends on it.
+        var exportOtlp = !string.IsNullOrWhiteSpace(otlpEndpoint);
+
         services.AddOpenTelemetry()
 
             // ========================
@@ -50,10 +55,7 @@ public static class OpenTelemetryExtensions
                 .AddSource("BarberShop.WorkingHoursService")
                 .AddSource("BarberShop.AuthService")
 
-                .AddOtlpExporter(options =>
-                {
-                    options.Endpoint = new Uri(otlpEndpoint);
-                }))
+                .AddOtlpExporterIf(exportOtlp, otlpEndpoint))
 
             // ========================
             // METRICS
@@ -73,21 +75,27 @@ public static class OpenTelemetryExtensions
                 .AddMeter("BarberShop.AuthService")
 
                 .AddPrometheusExporter()
-                .AddOtlpExporter(options =>
-                {
-                    options.Endpoint = new Uri(otlpEndpoint);
-                }))
+                .AddOtlpExporterIf(exportOtlp, otlpEndpoint))
 
             // ========================
             // LOGS
             // ========================
             .WithLogging(logging => logging
                 .SetResourceBuilder(resourceBuilder)
-                .AddOtlpExporter(options =>
-                {
-                    options.Endpoint = new Uri(otlpEndpoint);
-                }));
+                .AddOtlpExporterIf(exportOtlp, otlpEndpoint));
 
         return services;
     }
+
+    private static TracerProviderBuilder AddOtlpExporterIf(
+        this TracerProviderBuilder builder, bool enabled, string endpoint)
+        => enabled ? builder.AddOtlpExporter(o => o.Endpoint = new Uri(endpoint)) : builder;
+
+    private static MeterProviderBuilder AddOtlpExporterIf(
+        this MeterProviderBuilder builder, bool enabled, string endpoint)
+        => enabled ? builder.AddOtlpExporter(o => o.Endpoint = new Uri(endpoint)) : builder;
+
+    private static LoggerProviderBuilder AddOtlpExporterIf(
+        this LoggerProviderBuilder builder, bool enabled, string endpoint)
+        => enabled ? builder.AddOtlpExporter(o => o.Endpoint = new Uri(endpoint)) : builder;
 }
