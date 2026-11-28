@@ -1,6 +1,7 @@
 # BarberShop API
 
-![CI](https://github.com/YOUR_USERNAME/barbershop/actions/workflows/ci.yml/badge.svg)
+[![CI](https://github.com/EduardoHAnacleto/BarberShop-Demo/actions/workflows/ci.yml/badge.svg)](https://github.com/EduardoHAnacleto/BarberShop-Demo/actions/workflows/ci.yml)
+[![Frontend CI](https://github.com/EduardoHAnacleto/BarberShop-Demo/actions/workflows/frontend-ci.yml/badge.svg)](https://github.com/EduardoHAnacleto/BarberShop-Demo/actions/workflows/frontend-ci.yml)
 ![.NET](https://img.shields.io/badge/.NET-10.0-purple)
 ![Docker](https://img.shields.io/badge/Docker-ready-blue)
 
@@ -22,8 +23,8 @@ A production-ready barbershop appointment management REST API built with **ASP.N
 
 ```bash
 # 1. Clone
-git clone https://github.com/YOUR_USERNAME/barbershop.git
-cd barbershop
+git clone https://github.com/EduardoHAnacleto/BarberShop-Demo.git
+cd BarberShop-Demo
 
 # 2. Copy environment file
 cp .env.example .env          # Linux / macOS

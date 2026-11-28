@@ -11,16 +11,16 @@
 
 ### Windows (PowerShell)
 ```powershell
-git clone https://github.com/YOUR_USERNAME/barbershop.git
-cd barbershop
+git clone https://github.com/EduardoHAnacleto/BarberShop-Demo.git
+cd BarberShop-Demo
 copy .env.example .env
 docker compose up -d --build
 ```
 
 ### Linux / macOS
 ```bash
-git clone https://github.com/YOUR_USERNAME/barbershop.git
-cd barbershop
+git clone https://github.com/EduardoHAnacleto/BarberShop-Demo.git
+cd BarberShop-Demo
 cp .env.example .env
 docker compose up -d --build
 ```
