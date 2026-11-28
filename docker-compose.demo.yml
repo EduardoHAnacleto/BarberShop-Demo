@@ -7,7 +7,9 @@
 #   → http://localhost:5180/swagger  the API
 #
 # Hosted, the front goes to Cloudflare and only redis + api run on the
-# server: `docker compose -f docker-compose.demo.yml up -d redis api`.
+# server, from the published image (nothing is compiled there):
+#   docker compose -f docker-compose.demo.yml pull api
+#   docker compose -f docker-compose.demo.yml up -d redis api
 #
 # The explicit project name keeps these containers, networks and volumes
 # separate from the full stack in docker-compose.yml (barbershop-*).
@@ -44,7 +46,10 @@ services:
       platforms: [linux/amd64]
     # The demo host is x86 (EC2 t3/t3a); no ARM build.
     platform: linux/amd64
-    image: barbershop-demo-api:local
+    # Published by .github/workflows/demo-image.yml (`latest` on main, plus a
+    # sha-<short> tag per commit). `pull api` fetches it, so the server never
+    # builds .NET; `up --build` still builds from source and tags it this name.
+    image: ${DEMO_API_IMAGE:-ghcr.io/eduardohanacleto/barbershop-demo-api:latest}
     environment:
       ASPNETCORE_ENVIRONMENT: Portfolio
       ASPNETCORE_URLS: http://+:8080

@@ -69,7 +69,16 @@ docker compose -f docker-compose.demo.yml up -d --build
 ```
 
 Hosted, the front is served by Cloudflare, so the server only runs the API and
-Redis: `docker compose -f docker-compose.demo.yml up -d redis api`.
+Redis, from the image the `Demo image` workflow publishes. Nothing is built on
+the server (compiling .NET on a small instance is slow and can run out of
+memory):
+
+```bash
+docker compose -f docker-compose.demo.yml pull api
+docker compose -f docker-compose.demo.yml up -d redis api
+```
+
+Run the same two commands to update it after a push to `main`.
 
 Without Docker (needs a Redis on `localhost:6379`):
 
@@ -84,6 +93,7 @@ ASPNETCORE_ENVIRONMENT=Portfolio ConnectionStrings__Redis=localhost:6379 \
 
 | Variable | Default | Meaning |
 |---|---|---|
+| `DEMO_API_IMAGE` | `ghcr.io/eduardohanacleto/barbershop-demo-api:latest` | API image to pull instead of building (pin a `sha-<short>` tag to stay on one build) |
 | `DEMO_API_PORT` | `5180` | API host port (bound to 127.0.0.1) |
 | `DEMO_WEB_PORT` | `8180` | Front host port (bound to 127.0.0.1) |
 | `DEMO_API_BASE` | `http://localhost:5180` | API URL baked into the front's static build |
@@ -108,7 +118,8 @@ container runs elsewhere.
 - Add the frontend's and PortfolioHub's HTTPS origins to `DEMO_CORS_ALLOWED_ORIGINS`.
 - The image targets x86 (`linux/amd64`, e.g. an EC2 t3/t3a instance):
   `.github/workflows/demo-image.yml` publishes `ghcr.io/<owner>/barbershop-demo-api`
-  on every push to `main`.
+  (`latest` plus `sha-<short>`) on every push to `main`. The package is public,
+  so the server pulls it without logging in.
 
 ## Frontend integration
 
