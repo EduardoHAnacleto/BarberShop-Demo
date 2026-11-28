@@ -1,10 +1,11 @@
 # Portfolio demo build
 
 `npm run generate:demo` builds the version of this frontend that is hosted on
-Cloudflare and embedded in PortfolioHub. It talks to the BarberShop API running
-in its Portfolio mode (EF Core InMemory, shared demo logins — see the API
-repository's `PORTFOLIO_DEMO.md`). Regular builds (`npm run build`, the
-Dockerfile's default target, `docker-compose.yml`) are unchanged, SSR included.
+Cloudflare and embedded in PortfolioHub. It talks to the BarberShop API at the
+root of this repository, running in its Portfolio mode (EF Core InMemory,
+shared demo logins — see [`../PORTFOLIO_DEMO.md`](../PORTFOLIO_DEMO.md)).
+Regular builds (`npm run build`, the Dockerfile's default target,
+`docker-compose.yml`) are unchanged, SSR included.
 
 ## What demo mode changes
 
@@ -27,8 +28,9 @@ serves the SPA for deep links such as `/admin/workers`.
 
 | Setting | Value |
 |---|---|
+| Root directory | `frontend` |
 | Build command | `npm run generate:demo` |
-| Output directory | `.output/public` |
+| Output directory | `.output/public` (inside `frontend`) |
 | Node version | 22 |
 
 | Environment variable | Example | Default |
@@ -46,13 +48,15 @@ inside the hub's iframe.
 
 ## Run it locally
 
+From the repository root, one compose file starts the API, Redis and this
+front together:
+
 ```bash
-# API demo first (BarberShop repo): docker compose -f docker-compose.demo.yml up -d
 docker compose -f docker-compose.demo.yml up -d --build
-# → http://localhost:8180
+# → http://localhost:8180  (the API is on http://localhost:5180)
 ```
 
-The container builds the same static output and serves it with nginx, sending
-the same `frame-ancestors` header (`DEMO_FRAME_ANCESTORS`, default
+Its `web` service builds the same static output and serves it with nginx,
+sending the same `frame-ancestors` header (`DEMO_FRAME_ANCESTORS`, default
 `'self' http://localhost:3010`). `DEMO_API_BASE` (default
 `http://localhost:5180`) and `DEMO_WEB_PORT` (default `8180`) are optional.

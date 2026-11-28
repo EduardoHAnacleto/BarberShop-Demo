@@ -1,10 +1,18 @@
 name: Frontend CI
 
+# The Nuxt front lives in frontend/ (one repository for the whole demo).
+# Runs only when the front or this workflow changes.
 on:
   push:
     branches: [main, develop]
+    paths: ['frontend/**', '.github/workflows/frontend-ci.yml']
   pull_request:
     branches: [main]
+    paths: ['frontend/**', '.github/workflows/frontend-ci.yml']
+
+defaults:
+  run:
+    working-directory: frontend
 
 jobs:
   lint:
@@ -12,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: '22', cache: 'npm' }
+        with: { node-version: '22', cache: 'npm', cache-dependency-path: frontend/package-lock.json }
       - run: npm ci
       - run: npm run lint
       - run: npx vue-tsc --noEmit
@@ -29,11 +37,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: '22', cache: 'npm' }
+        with: { node-version: '22', cache: 'npm', cache-dependency-path: frontend/package-lock.json }
       - run: npm ci
       - run: npm run test:unit -- --reporter=verbose --coverage
       - uses: actions/upload-artifact@v4
-        with: { name: unit-coverage, path: coverage/ }
+        with: { name: unit-coverage, path: frontend/coverage/ }
 
   build:
     runs-on: ubuntu-latest
@@ -41,7 +49,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: '22', cache: 'npm' }
+        with: { node-version: '22', cache: 'npm', cache-dependency-path: frontend/package-lock.json }
       - run: npm ci
       - run: npm run build
         env:
@@ -58,7 +66,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: '22', cache: 'npm' }
+        with: { node-version: '22', cache: 'npm', cache-dependency-path: frontend/package-lock.json }
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run build
@@ -73,7 +81,7 @@ jobs:
           API_URL: http://localhost:8080
       - uses: actions/upload-artifact@v4
         if: failure()
-        with: { name: playwright-report, path: playwright-report/ }
+        with: { name: playwright-report, path: frontend/playwright-report/ }
 
   lighthouse:
     runs-on: ubuntu-latest
@@ -81,7 +89,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: '22', cache: 'npm' }
+        with: { node-version: '22', cache: 'npm', cache-dependency-path: frontend/package-lock.json }
       - run: npm ci
       - run: npm run build
         env:
@@ -102,7 +110,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: '22', cache: 'npm' }
+        with: { node-version: '22', cache: 'npm', cache-dependency-path: frontend/package-lock.json }
       - run: npm ci
       - run: npm run generate:demo
         env:
@@ -116,4 +124,4 @@ jobs:
           test ! -f .output/public/sw.js
           grep -q "frame-ancestors 'self' http://localhost:3010" .output/public/_headers
       - uses: actions/upload-artifact@v4
-        with: { name: demo-static, path: .output/public }
+        with: { name: demo-static, path: frontend/.output/public }

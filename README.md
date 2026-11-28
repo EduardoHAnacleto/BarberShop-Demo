@@ -6,10 +6,12 @@
 
 A production-ready barbershop appointment management REST API built with **ASP.NET Core 10**, following Clean Architecture principles.
 
-> **Portfolio demo:** this repository also runs as a lightweight public demo —
-> EF Core InMemory instead of SQL Server, seeded data that resets every 6 h,
-> shared demo logins.
-> `docker compose -f docker-compose.demo.yml up -d --build` → http://localhost:5180/swagger.
+> **Portfolio demo:** this repository holds the whole BarberShop — this API at
+> the root and the Nuxt front in [`frontend/`](frontend) — and runs as a
+> lightweight public demo: EF Core InMemory instead of SQL Server, seeded data
+> that resets every 6 h, shared demo logins.
+> `docker compose -f docker-compose.demo.yml up -d --build` → site on
+> http://localhost:8180, API on http://localhost:5180/swagger.
 > See [PORTFOLIO_DEMO.md](PORTFOLIO_DEMO.md).
 
 ---

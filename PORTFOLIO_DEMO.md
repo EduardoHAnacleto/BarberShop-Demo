@@ -1,10 +1,14 @@
 # Portfolio demo mode
 
-`ASPNETCORE_ENVIRONMENT=Portfolio` runs this API as a self-contained public
-demo — the build embedded in PortfolioHub. Development and Production behave
-exactly as before; everything Portfolio-specific lives in
-[`BarberShop.API/Demo/`](BarberShop.API/Demo) and
-[`appsettings.Portfolio.json`](BarberShop.API/appsettings.Portfolio.json).
+This repository is the whole BarberShop demo embedded in PortfolioHub: the
+ASP.NET Core API at the root and the Nuxt front in [`frontend/`](frontend).
+
+`ASPNETCORE_ENVIRONMENT=Portfolio` runs the API as a self-contained public
+demo. Development and Production behave exactly as before; everything
+Portfolio-specific lives in [`BarberShop.API/Demo/`](BarberShop.API/Demo) and
+[`appsettings.Portfolio.json`](BarberShop.API/appsettings.Portfolio.json). The
+front's demo build (static SPA for Cloudflare, demo-logins panel) is described
+in [`frontend/PORTFOLIO_DEMO.md`](frontend/PORTFOLIO_DEMO.md).
 
 ## What changes in Portfolio mode
 
@@ -59,9 +63,13 @@ logins and the next reset time (for a banner in the frontend).
 
 ```bash
 docker compose -f docker-compose.demo.yml up -d --build
+# Site:     http://localhost:8180
 # Swagger:  http://localhost:5180/swagger
 # Info:     http://localhost:5180/api/demo
 ```
+
+Hosted, the front is served by Cloudflare, so the server only runs the API and
+Redis: `docker compose -f docker-compose.demo.yml up -d redis api`.
 
 Without Docker (needs a Redis on `localhost:6379`):
 
@@ -76,12 +84,15 @@ ASPNETCORE_ENVIRONMENT=Portfolio ConnectionStrings__Redis=localhost:6379 \
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `DEMO_API_PORT` | `5180` | Host port (bound to 127.0.0.1) |
+| `DEMO_API_PORT` | `5180` | API host port (bound to 127.0.0.1) |
+| `DEMO_WEB_PORT` | `8180` | Front host port (bound to 127.0.0.1) |
+| `DEMO_API_BASE` | `http://localhost:5180` | API URL baked into the front's static build |
+| `DEMO_FRAME_ANCESTORS` | `'self' http://localhost:3010` | Who may embed the front (`frame-ancestors`) |
 | `DEMO_JWT_KEY` | random per start | JWT signing key, ≥ 32 chars — generate with `openssl rand -base64 64 \| tr -d '\n'`. Set it (in `.env`) to keep sessions across restarts and resets |
-| `DEMO_CORS_ALLOWED_ORIGINS` | `localhost:3000`, `:3001`, `:3010` | Comma-separated origins of the frontend and PortfolioHub |
+| `DEMO_CORS_ALLOWED_ORIGINS` | `http://localhost:8180,http://localhost:3010` | Comma-separated origins of the front and PortfolioHub |
 | `DEMO_RESET_INTERVAL_HOURS` | `6` | `0` disables scheduled resets |
 | `DEMO_SHOP_TIMEZONE` | `Pacific/Auckland` | Shop-local clock for bookings |
-| `DEMO_FRONTEND_URL` | `http://localhost:3001` | Base URL used in (logged) emails |
+| `DEMO_FRONTEND_URL` | `http://localhost:8180` | Base URL used in (logged) emails |
 
 The same settings map to `Jwt__Key`, `Cors__AllowedOrigins`,
 `Demo__ResetIntervalHours`, `Shop__TimeZone` and `Frontend__BaseUrl` when the
@@ -106,3 +117,19 @@ container runs elsewhere.
 - SignalR hubs: `/appointmentsHub`, `/workersHub`, `/servicesHub`, `/customersHub`,
   `/usersHub`, `/reviewsHub`, `/scheduleHub`, `/workerSchedulesHub` (credentials
   allowed for the configured origins).
+
+## Keeping up with the original projects
+
+This demo started from the `main` branches of the original API and front
+repositories, with their history. To bring in later changes:
+
+```bash
+# API (this repository shares history with the original BarberShop repo)
+git pull https://github.com/EduardoHAnacleto/BarberShop.git main
+
+# Front (added with git subtree under frontend/)
+git subtree pull --prefix=frontend https://github.com/EduardoHAnacleto/BarberShop-Front.git main
+```
+
+Changes to auth, Swagger, forwarded headers or the booking guard can conflict
+with the Portfolio-mode code; resolve them keeping both behaviours.

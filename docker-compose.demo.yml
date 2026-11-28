@@ -1,8 +1,13 @@
-# Portfolio demo stack — the API on EF Core InMemory plus a throwaway Redis.
-# No SQL Server, no observability stack. See PORTFOLIO_DEMO.md.
+# Portfolio demo stack — the whole BarberShop in one place: the API on
+# EF Core InMemory, a throwaway Redis, and the Nuxt front (frontend/) as a
+# static SPA. No SQL Server, no observability stack. See PORTFOLIO_DEMO.md.
 #
 #   docker compose -f docker-compose.demo.yml up -d --build
-#   → http://localhost:5180/swagger
+#   → http://localhost:8180          the site
+#   → http://localhost:5180/swagger  the API
+#
+# Hosted, the front goes to Cloudflare and only redis + api run on the
+# server: `docker compose -f docker-compose.demo.yml up -d redis api`.
 #
 # The explicit project name keeps these containers, networks and volumes
 # separate from the full stack in docker-compose.yml (barbershop-*).
@@ -48,12 +53,13 @@ services:
       # restarts and resets; empty → a random key per container start.
       # Deliberately not JWT_KEY, so the full stack's value is never reused.
       Jwt__Key: ${DEMO_JWT_KEY:-}
-      # Comma-separated. Empty → localhost:3000/3001 (frontend) and :3010
-      # (PortfolioHub).
-      Cors__AllowedOrigins: ${DEMO_CORS_ALLOWED_ORIGINS:-}
+      # Comma-separated. Defaults to the web service below (:8180) and
+      # PortfolioHub (:3010); hosted, list the front's and the hub's HTTPS
+      # origins.
+      Cors__AllowedOrigins: ${DEMO_CORS_ALLOWED_ORIGINS:-http://localhost:8180,http://localhost:3010}
       Demo__ResetIntervalHours: ${DEMO_RESET_INTERVAL_HOURS:-6}
       Shop__TimeZone: ${DEMO_SHOP_TIMEZONE:-Pacific/Auckland}
-      Frontend__BaseUrl: ${DEMO_FRONTEND_URL:-http://localhost:3001}
+      Frontend__BaseUrl: ${DEMO_FRONTEND_URL:-http://localhost:8180}
       # Workstation GC: smallest footprint for a low-traffic demo. The GC
       # also sizes its heap from mem_limit below.
       DOTNET_gcServer: "0"
@@ -77,4 +83,25 @@ services:
       timeout: 5s
       retries: 3
       start_period: 20s
+    restart: unless-stopped
+
+  web:
+    # The front as a static SPA (`npm run generate:demo`, SSR off) served by
+    # nginx — the same build that is hosted on Cloudflare, to try it locally.
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      target: demo
+      platforms: [linux/amd64]
+      args:
+        # Baked into the static build: the browser calls the API directly.
+        NUXT_PUBLIC_API_BASE: "${DEMO_API_BASE:-http://localhost:5180}"
+        DEMO_FRAME_ANCESTORS: "${DEMO_FRAME_ANCESTORS:-'self' http://localhost:3010}"
+    platform: linux/amd64
+    image: barbershop-demo-web:local
+    environment:
+      DEMO_FRAME_ANCESTORS: "${DEMO_FRAME_ANCESTORS:-'self' http://localhost:3010}"
+    ports:
+      - "127.0.0.1:${DEMO_WEB_PORT:-8180}:80"
+    mem_limit: 64m
     restart: unless-stopped
