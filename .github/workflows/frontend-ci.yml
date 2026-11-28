@@ -93,19 +93,27 @@ jobs:
         env:
           LHCI_GITHUB_APP_TOKEN: ${{ secrets.LHCI_GITHUB_APP_TOKEN }}
 
-  # Deployment is intentionally gated behind a repository variable so the
-  # pipeline does not report a misleading "green deploy" until real
-  # infrastructure exists. Set the `DEPLOY_ENABLED` repo variable to `true`
-  # (Settings → Secrets and variables → Actions → Variables) and fill in the
-  # deploy step once a target (SSH host, container registry, k8s, …) is ready.
-  deploy:
+  # Portfolio demo: the static SPA hosted on Cloudflare and embedded in
+  # PortfolioHub. Builds it exactly like the Cloudflare build does and keeps
+  # the output as an artifact. Nothing is deployed from here.
+  demo-static:
     runs-on: ubuntu-latest
-    needs: [e2e, lighthouse]
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && vars.DEPLOY_ENABLED == 'true'
+    needs: lint
     steps:
       - uses: actions/checkout@v4
-      - name: Deploy to production
+      - uses: actions/setup-node@v4
+        with: { node-version: '22', cache: 'npm' }
+      - run: npm ci
+      - run: npm run generate:demo
+        env:
+          NUXT_PUBLIC_API_BASE: http://localhost:5180
+          DEMO_FRAME_ANCESTORS: "'self' http://localhost:3010"
+      - name: Check the demo output
         run: |
-          echo "DEPLOY_ENABLED is set — wire up the real deploy here."
-          echo "e.g. docker build/push, ssh + docker compose pull, or kubectl apply."
-          exit 1  # fail loudly until a real deploy command replaces this line
+          test -f .output/public/index.html
+          test -f .output/public/_headers
+          test ! -f .output/public/404.html
+          test ! -f .output/public/sw.js
+          grep -q "frame-ancestors 'self' http://localhost:3010" .output/public/_headers
+      - uses: actions/upload-artifact@v4
+        with: { name: demo-static, path: .output/public }
