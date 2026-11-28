@@ -38,6 +38,40 @@ ENV NUXT_PUBLIC_GOOGLE_MAPS_API_KEY=$NUXT_PUBLIC_GOOGLE_MAPS_API_KEY
 COPY . .
 RUN npm run build
 
+# ── Portfolio demo: static SPA served by nginx ─────────────────────────────────
+# Only built with `--target demo` (docker-compose.demo.yml). Regular builds
+# still end in the `runtime` stage below, which stays the default target.
+FROM node:22-alpine AS demo-build
+
+WORKDIR /app
+
+COPY package*.json ./
+# Reproducible install from the lock file; the cache mount keeps rebuilds
+# fast and less exposed to registry hiccups.
+RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
+
+ARG NUXT_PUBLIC_API_BASE=http://localhost:5180
+ARG DEMO_FRAME_ANCESTORS="'self' http://localhost:3010"
+ENV NUXT_PUBLIC_API_BASE=$NUXT_PUBLIC_API_BASE
+ENV DEMO_FRAME_ANCESTORS=$DEMO_FRAME_ANCESTORS
+
+COPY . .
+RUN npm run generate:demo
+
+FROM nginx:1.27-alpine AS demo
+
+# Same frame-ancestors value the Cloudflare _headers file was generated with;
+# nginx's entrypoint substitutes it into the template at container start.
+ARG DEMO_FRAME_ANCESTORS="'self' http://localhost:3010"
+ENV DEMO_FRAME_ANCESTORS=$DEMO_FRAME_ANCESTORS
+
+COPY nginx/demo.conf.template /etc/nginx/templates/default.conf.template
+COPY --from=demo-build /app/.output/public /usr/share/nginx/html
+
+EXPOSE 80
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s   CMD wget -qO- http://127.0.0.1/ >/dev/null || exit 1
+
 # ── Runtime stage ──────────────────────────────────────────────────────────────
 FROM node:22-alpine AS runtime
 

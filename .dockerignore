@@ -16,3 +16,4 @@ test-results
 tests/
 .claude/
 .mcp.json
+docker-compose.demo.yml
