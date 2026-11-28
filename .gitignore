@@ -57,3 +57,11 @@ CLAUDE.md
 
 # Generated per-client instance packages hold real secrets (deploy/new-client.ps1)
 deploy/clients/
+
+# Cloudflare Origin Certificate for the nginx TLS listener. The private key is
+# shown once when the certificate is created and cannot be recovered, so it is
+# a real secret — and the certificate it pairs with is only useful with it.
+# See nginx/tls/origin-tls.conf.example.
+nginx/tls/*.pem
+nginx/tls/*.key
+nginx/tls/*.conf

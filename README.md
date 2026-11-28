@@ -102,12 +102,64 @@ on first run. `deploy/new-client.ps1` generates the two secrets automatically
 when provisioning a client instance.
 
 > **Serving on plain `localhost`?** `docker-compose.yml` builds the frontend
-> against `https://${DOMAIN}`, while `nginx/nginx.conf` only listens on port 80.
+> against `https://${DOMAIN}`, and the proxy serves plain HTTP on port 80 — the
+> certificate lives at Cloudflare, not here. On `localhost` there is no
+> Cloudflare, so the browser would ask for `https://localhost` and get nothing.
 > For a local run add the overlay, which rebuilds it against `http://localhost`:
 >
 > ```bash
 > docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 > ```
+
+---
+
+# 🔒 Deploying behind Cloudflare
+
+TLS terminates at Cloudflare. The stack is built for that: the frontend is
+compiled against `https://${DOMAIN}` because the browser only ever talks to
+Cloudflare, and `nginx/` is set up to recover what the CDN hides.
+
+**Point the domain at the server** and leave the Cloudflare proxy on (the
+orange cloud). Then set the SSL mode under *SSL/TLS → Overview*:
+
+| Mode | Browser → Cloudflare | Cloudflare → this server | Needs |
+| --- | --- | --- | --- |
+| Flexible | HTTPS | **plain HTTP** | nothing; works as shipped |
+| **Full (strict)** | HTTPS | HTTPS, certificate verified | an origin certificate — see below |
+
+Flexible works out of the box, but the hop from the edge to the server crosses
+the public internet unencrypted, which is the thing the certificate was there
+to prevent. Cloudflare advises against it. Full (strict) is the mode to run.
+
+**For Full (strict):** create an Origin Certificate under *SSL/TLS → Origin
+Server*, save the certificate and key as `nginx/tls/origin.pem` and
+`nginx/tls/origin.key`, then enable the listener that uses them:
+
+```bash
+cp nginx/tls/origin-tls.conf.example nginx/tls/origin-tls.conf
+docker compose restart nginx
+```
+
+The key is shown once and cannot be recovered; `.gitignore` already keeps both
+files out of the repository. `nginx/tls/origin-tls.conf.example` carries the
+full procedure in its comments, including enabling HSTS at the edge.
+
+**Two things that are easy to miss.**
+
+*Client addresses.* Every public request reaches the server from a Cloudflare
+address, so without help the API sees one visitor. That matters because the auth
+rate limiter buckets by client address: a single shared bucket means 30 requests
+a minute for sign-in, registration and password resets *across the whole
+internet*, and the first few visitors to sign in lock everyone else out.
+`nginx/cloudflare-realip.conf` fixes it by trusting `CF-Connecting-IP` from
+Cloudflare's published ranges, and only from those — anything else keeps its own
+address whatever headers it sends. **Those ranges change.** Refresh them with
+the `curl` lines in that file's comments before a rollout.
+
+*Lock the origin down.* An Origin Certificate is trusted only by Cloudflare,
+not by browsers, which is the point — but it does not stop anyone who learns
+the server's address from reaching it directly on port 80. Restrict the
+firewall to Cloudflare's ranges so the CDN is the only way in.
 
 ---
 

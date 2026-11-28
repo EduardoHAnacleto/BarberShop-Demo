@@ -1,0 +1,58 @@
+# Origin TLS, for Cloudflare's "Full (strict)" SSL mode.
+#
+# Inert as shipped: nginx.conf includes /etc/nginx/tls/*.conf, and this file
+# ends in .conf.example so the glob does not match it. To turn it on, drop the
+# .example — `cp nginx/tls/origin-tls.conf.example nginx/tls/origin-tls.conf`
+# — put the certificate in place, and restart nginx.
+#
+# ── Which Cloudflare SSL mode, and why this exists ───────────────────────────
+#
+# "Flexible": browser → Cloudflare is HTTPS, Cloudflare → origin is plain HTTP
+# on port 80. Nothing to do; the stack works as shipped. But the hop across the
+# public internet from the edge to this server is unencrypted, which is the one
+# thing the certificate was supposed to prevent. Cloudflare's own documentation
+# advises against it.
+#
+# "Full (strict)": both hops are encrypted and Cloudflare verifies this origin's
+# certificate. That is the mode to run, and it needs the listener below.
+#
+# ── What you have to do, which nobody else can ──────────────────────────────
+#
+# 1. In the Cloudflare dashboard: SSL/TLS → Origin Server → Create Certificate.
+#    Take the default (RSA, 15 years) and save the two blocks it shows you —
+#    the certificate and the private key. The key is shown once.
+# 2. Put them next to this file as `origin.pem` and `origin.key`. They are
+#    secrets: keep them out of the repository. .gitignore already excludes
+#    nginx/tls/*.pem and *.key.
+# 3. SSL/TLS → Overview → set the mode to Full (strict).
+# 4. Rename this file to origin-tls.conf and restart nginx.
+#
+# A Cloudflare Origin Certificate is only trusted by Cloudflare, not by
+# browsers. That is the point: nothing but the edge should be reaching this
+# origin, and a browser that does gets a warning rather than a working site.
+# Lock the firewall to Cloudflare's published ranges as well — the same list
+# that cloudflare-realip.conf carries — so the origin cannot be reached around
+# the CDN at all.
+
+server {
+  listen 443 ssl;
+  http2 on;
+  server_name _;
+
+  ssl_certificate     /etc/nginx/tls/origin.pem;
+  ssl_certificate_key /etc/nginx/tls/origin.key;
+
+  # TLS 1.2 is still here because Cloudflare's edge negotiates it in some
+  # regions. Nothing older: 1.0 and 1.1 are withdrawn.
+  ssl_protocols       TLSv1.2 TLSv1.3;
+  ssl_session_cache   shared:SSL:10m;
+  ssl_session_timeout 1h;
+
+  # Only on the TLS listener, and only ever sent to Cloudflare, which is the
+  # one peer that reaches this block. The header the *browser* acts on is the
+  # one Cloudflare sends, so set it there too: SSL/TLS → Edge Certificates →
+  # Enable HSTS. Setting it here and not there protects nobody.
+  add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+
+  include /etc/nginx/app.conf;
+}

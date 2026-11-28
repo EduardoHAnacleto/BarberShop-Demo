@@ -215,7 +215,18 @@ services:
       - "80:80"
       - "443:443"
     volumes:
+      # Three files now, not one: the listener (nginx.conf), the shared body it
+      # includes (app.conf, used by the plain-HTTP listener and by the optional
+      # origin-TLS one so they cannot drift), and the Cloudflare real-IP block.
+      #
+      # nginx/tls is a directory mount so an origin certificate and the
+      # listener that uses it can be dropped in and nginx restarted, with
+      # nothing rebuilt. nginx.conf includes it as a glob, so an empty
+      # directory is not an error.
       - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./nginx/app.conf:/etc/nginx/app.conf:ro
+      - ./nginx/cloudflare-realip.conf:/etc/nginx/cloudflare-realip.conf:ro
+      - ./nginx/tls:/etc/nginx/tls:ro
     depends_on:
       - frontend
       - api
