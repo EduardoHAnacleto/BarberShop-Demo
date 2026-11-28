@@ -281,11 +281,39 @@ export default defineNuxtConfig({
         if (devIndex !== -1) pages.splice(devIndex, 1)
       }
     },
+
+    // No <link rel="prefetch"> for the Sentry SDK. Nuxt adds one for every
+    // chunk the entry imports dynamically, and plugins/sentry.client.ts imports
+    // the SDK dynamically precisely so it is not fetched while the page loads:
+    // the hint would fetch its 127 KB (brotli) then anyway, competing with the
+    // page's own requests on a slow connection. The plugin fetches it itself,
+    // after load. Only chunks nothing but Sentry reaches lose the hint; a chunk
+    // that other code also imports keeps it.
+    'build:manifest'(manifest) {
+      const isSentry = (key: string): boolean =>
+        /(^|\/)node_modules\/@sentry(-internal)?\//.test(manifest[key]?.src ?? key)
+      const reach = (key: string, into: Set<string>): void => {
+        if (into.has(key) || !manifest[key]) return
+        into.add(key)
+        for (const dep of manifest[key].imports ?? []) reach(dep, into)
+      }
+      const fromSentry = new Set<string>()
+      const fromEverythingElse = new Set<string>()
+      for (const [key, chunk] of Object.entries(manifest)) {
+        if (!chunk.isEntry && !chunk.isDynamicEntry) continue
+        reach(key, isSentry(key) ? fromSentry : fromEverythingElse)
+      }
+      for (const key of fromSentry) {
+        if (!fromEverythingElse.has(key)) manifest[key]!.prefetch = false
+      }
+    },
   },
 
   // ── Sentry (S8.4) ──────────────────────────────────────────────────────────
-  // Build-time Sentry module options. Runtime config (DSN, integrations) lives
-  // in sentry.client.config.ts which is auto-loaded by @sentry/nuxt/module.
+  // Build-time Sentry module options. The browser SDK is started by
+  // plugins/sentry.client.ts, after the page has loaded: there is
+  // deliberately no sentry.client.config.ts, because when that file exists
+  // the module puts the whole SDK in every page's entry chunk.
   sentry: {
     // Source map upload is disabled until a Sentry org/project is configured.
     // Set SENTRY_AUTH_TOKEN + sourceMapsUploadOptions to enable.
