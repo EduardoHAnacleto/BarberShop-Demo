@@ -226,6 +226,14 @@ export default defineNuxtConfig({
     ],
   },
 
+  // Tailwind comes from global.css alone, which carries its own @tailwind
+  // directives. Left to its default, @nuxtjs/tailwindcss also injects a
+  // stylesheet of its own when assets/css/tailwind.css does not exist, and
+  // every page then inlined Tailwind twice: about 29 KB more HTML, with each
+  // of the font's @font-face rules repeated. The extra copy decided nothing:
+  // it came first, and global.css, later, wins every tie.
+  tailwindcss: { cssPath: false },
+
   css: ['~/assets/css/global.css'],
 
   // Document head: charset, viewport, theme color, manifest link, the three
