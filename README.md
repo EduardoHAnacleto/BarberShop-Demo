@@ -11,6 +11,9 @@
 
 </div>
 
+> **Portfolio demo:** `npm run generate:demo` builds the static, embeddable demo
+> hosted on Cloudflare (SPA, demo logins panel). See [PORTFOLIO_DEMO.md](PORTFOLIO_DEMO.md).
+
 > **A modern Full-Stack Barber Shop Management System built with Nuxt 3, ASP.NET Core and Docker.**
 
 Designed as a production-inspired application to demonstrate modern software engineering practices including authentication, real-time communication, responsive UI, automated testing and containerised deployment.

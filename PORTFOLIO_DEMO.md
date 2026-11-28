@@ -1,0 +1,58 @@
+# Portfolio demo build
+
+`npm run generate:demo` builds the version of this frontend that is hosted on
+Cloudflare and embedded in PortfolioHub. It talks to the BarberShop API running
+in its Portfolio mode (EF Core InMemory, shared demo logins — see the API
+repository's `PORTFOLIO_DEMO.md`). Regular builds (`npm run build`, the
+Dockerfile's default target, `docker-compose.yml`) are unchanged, SSR included.
+
+## What demo mode changes
+
+`generate:demo` sets `NUXT_PUBLIC_DEMO_MODE=true`, which in `nuxt.config.ts`:
+
+| | Regular build | Demo build |
+|---|---|---|
+| Rendering | SSR (Node server) | Static SPA (`ssr: false`, `nuxt generate`) |
+| Google sign-in | When `NUXT_PUBLIC_GOOGLE_CLIENT_ID` is set | Off (script not loaded) |
+| PWA / service worker | On | Off — a stale cache inside the hub iframe would outlive redeploys |
+| Sentry | Module loaded | Left out unless `SENTRY_DSN` is set |
+| Demo logins panel | — | Reads `GET /api/demo`: logins, one-click sign-in per role, next data reset |
+
+After the build, the script also writes `.output/public/_headers` (Cloudflare):
+`Content-Security-Policy: frame-ancestors <DEMO_FRAME_ANCESTORS>`, so only the
+hub can embed the site, and removes the top-level `404.html` so Cloudflare
+serves the SPA for deep links such as `/admin/workers`.
+
+## Cloudflare (Pages or Workers static assets)
+
+| Setting | Value |
+|---|---|
+| Build command | `npm run generate:demo` |
+| Output directory | `.output/public` |
+| Node version | 22 |
+
+| Environment variable | Example | Default |
+|---|---|---|
+| `NUXT_PUBLIC_API_BASE` | `https://barbershop-api.example.com` | `http://localhost:5180` |
+| `DEMO_FRAME_ANCESTORS` | `'self' https://example.com` | `'self' http://localhost:3010` |
+| `NUXT_PUBLIC_SIGNALR_BASE` | only if the hubs live on another origin | the API base |
+| `NUXT_PUBLIC_SHOP_NAME` etc. | white-label values, as in regular builds | demo shop |
+
+All of them are baked into the static files at build time; change them and
+rebuild. The API must list the site's origin in its `DEMO_CORS_ALLOWED_ORIGINS`.
+Host the site on a subdomain of the hub's domain (e.g. `barbershop.example.com`
+next to `example.com`): the session cookie (`bs_token`) then stays first-party
+inside the hub's iframe.
+
+## Run it locally
+
+```bash
+# API demo first (BarberShop repo): docker compose -f docker-compose.demo.yml up -d
+docker compose -f docker-compose.demo.yml up -d --build
+# → http://localhost:8180
+```
+
+The container builds the same static output and serves it with nginx, sending
+the same `frame-ancestors` header (`DEMO_FRAME_ANCESTORS`, default
+`'self' http://localhost:3010`). `DEMO_API_BASE` (default
+`http://localhost:5180`) and `DEMO_WEB_PORT` (default `8180`) are optional.
