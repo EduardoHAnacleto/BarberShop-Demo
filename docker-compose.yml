@@ -73,7 +73,7 @@ services:
           IF COL_LENGTH('dbo.Users', 'UserPasswordResetTokenExpiresAt') IS NULL
           BEGIN ALTER TABLE [dbo].[Users] ADD [UserPasswordResetTokenExpiresAt] DATETIME2 NULL; END
           IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[Appointments]') AND type = 'U')
-          BEGIN CREATE TABLE [dbo].[Appointments] ([AppointmentId] INT NOT NULL IDENTITY(1,1), [AppointmentWorkerId] INT NOT NULL, [AppointmentCustomerId] INT NOT NULL, [AppointmentServiceId] INT NOT NULL, [AppointmentScheduledFor] DATETIME2 NOT NULL, [AppointmentStatus] INT NOT NULL DEFAULT 0, [AppointmentCompletedAt] DATETIME2 NULL, [AppointmentExtraDetails] NVARCHAR(500) NOT NULL DEFAULT '', [CreatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE(), [LastUpdatedAt] DATETIME2 NULL, [AppointmentRecurrenceId] UNIQUEIDENTIFIER NULL, [AppointmentReminder24hSentAt] DATETIME2 NULL, [AppointmentReminder1hSentAt] DATETIME2 NULL, CONSTRAINT [PK_Appointments] PRIMARY KEY ([AppointmentId]), CONSTRAINT [FK_Appointments_Workers] FOREIGN KEY ([AppointmentWorkerId]) REFERENCES [dbo].[Workers] ([WorkerId]), CONSTRAINT [FK_Appointments_Customers] FOREIGN KEY ([AppointmentCustomerId]) REFERENCES [dbo].[Customers] ([CustomerId]), CONSTRAINT [FK_Appointments_Services] FOREIGN KEY ([AppointmentServiceId]) REFERENCES [dbo].[Services] ([ServiceId])); END
+          BEGIN CREATE TABLE [dbo].[Appointments] ([AppointmentId] INT NOT NULL IDENTITY(1,1), [AppointmentWorkerId] INT NOT NULL, [AppointmentCustomerId] INT NOT NULL, [AppointmentServiceId] INT NOT NULL, [AppointmentScheduledFor] DATETIME2 NOT NULL, [AppointmentServicePrice] DECIMAL(10,2) NOT NULL DEFAULT 0, [AppointmentStatus] INT NOT NULL DEFAULT 0, [AppointmentCompletedAt] DATETIME2 NULL, [AppointmentExtraDetails] NVARCHAR(500) NOT NULL DEFAULT '', [CreatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE(), [LastUpdatedAt] DATETIME2 NULL, [AppointmentRecurrenceId] UNIQUEIDENTIFIER NULL, [AppointmentReminder24hSentAt] DATETIME2 NULL, [AppointmentReminder1hSentAt] DATETIME2 NULL, CONSTRAINT [PK_Appointments] PRIMARY KEY ([AppointmentId]), CONSTRAINT [FK_Appointments_Workers] FOREIGN KEY ([AppointmentWorkerId]) REFERENCES [dbo].[Workers] ([WorkerId]), CONSTRAINT [FK_Appointments_Customers] FOREIGN KEY ([AppointmentCustomerId]) REFERENCES [dbo].[Customers] ([CustomerId]), CONSTRAINT [FK_Appointments_Services] FOREIGN KEY ([AppointmentServiceId]) REFERENCES [dbo].[Services] ([ServiceId])); END
           IF COL_LENGTH('dbo.Appointments', 'AppointmentRecurrenceId') IS NULL
           BEGIN ALTER TABLE [dbo].[Appointments] ADD [AppointmentRecurrenceId] UNIQUEIDENTIFIER NULL; END
           IF COL_LENGTH('dbo.Appointments', 'AppointmentReminder24hSentAt') IS NULL
@@ -92,6 +92,29 @@ services:
           BEGIN CREATE TABLE [dbo].[WorkingHours] ([Id] INT NOT NULL IDENTITY(1,1), [HolidayClosedFrom] DATETIME2 NOT NULL, [HolidayClosedUntil] DATETIME2 NULL, [HolidayReason] NVARCHAR(200) NOT NULL DEFAULT '', [ClosureType] INT NOT NULL DEFAULT 0, CONSTRAINT [PK_WorkingHours] PRIMARY KEY ([Id])); END
           IF NOT EXISTS (SELECT 1 FROM [dbo].[BusinessSchedules])
           BEGIN INSERT INTO [dbo].[BusinessSchedules] ([DayOfWeek],[IsOpen],[OpenTime],[CloseTime],[BreakStart],[BreakEnd]) VALUES (0,0,NULL,NULL,NULL,NULL),(1,1,'09:00','18:00','12:00','13:00'),(2,1,'09:00','18:00','12:00','13:00'),(3,1,'09:00','18:00','12:00','13:00'),(4,1,'09:00','18:00','12:00','13:00'),(5,1,'09:00','18:00','12:00','13:00'),(6,1,'10:30','16:00',NULL,NULL); END
+          -- The price charged, stored on the booking. Revenue used to be
+          -- summed from the service's price as it is today, so a price
+          -- change rewrote past reported revenue. Mirrors
+          -- database/schema.sql, including why the UPDATE goes through
+          -- EXEC: a batch compiles as a unit, and an UPDATE naming the
+          -- column the ALTER above it adds fails on an invalid column name.
+          IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID(N'[dbo].[Appointments]') AND name = 'AppointmentServicePrice')
+          BEGIN
+          ALTER TABLE [dbo].[Appointments] ADD [AppointmentServicePrice] DECIMAL(10,2) NOT NULL CONSTRAINT [DF_Appointments_ServicePrice] DEFAULT (0);
+          EXEC('UPDATE a SET a.[AppointmentServicePrice] = s.[ServicePrice] FROM [dbo].[Appointments] a INNER JOIN [dbo].[Services] s ON s.[ServiceId] = a.[AppointmentServiceId];');
+          END
+          -- One active booking per worker per start time. The service
+          -- checks whether the slot is free and then inserts, so two
+          -- simultaneous requests both read free before either writes;
+          -- only a key can stop that. Filtered to live statuses so a
+          -- cancelled booking releases the slot, and QUOTED_IDENTIFIER
+          -- must be ON or a filtered index is rejected. Rationale and
+          -- quoting notes live in database/schema.sql: this script is
+          -- passed inside a double-quoted -Q argument, so a double
+          -- quote anywhere here ends it and sqlcmd misreads the rest.
+          SET QUOTED_IDENTIFIER ON;
+          IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'UX_Appointments_Worker_ScheduledFor_Active')
+          CREATE UNIQUE INDEX [UX_Appointments_Worker_ScheduledFor_Active] ON [dbo].[Appointments] ([AppointmentWorkerId],[AppointmentScheduledFor]) WHERE [AppointmentStatus] IN (0,1);
           IF NOT EXISTS (SELECT 1 FROM [dbo].[Users] WHERE [UserEmail] = 'admin@barbershop.com')
           BEGIN INSERT INTO [dbo].[Users] ([UserEmail],[UserPasswordHash],[UserRole],[UserIsActive],[UserCreatedAt],[UserFailedLoginAttempts]) VALUES ('admin@barbershop.com','\$2a\$11\$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2uheWG/igi.',3,1,GETUTCDATE(),0); END
         "
