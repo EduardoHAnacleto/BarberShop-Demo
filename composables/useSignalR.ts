@@ -69,8 +69,9 @@ export function useSignalR() {
   async function connect(hub: HubName): Promise<void> {
     if (connections.has(hub)) return
 
-    const apiBase = config.public.apiBase as string
-    const url = `${apiBase}${HUB_ROUTES[hub]}`
+    // signalrBase lets the hubs live on another origin; empty = apiBase.
+    const hubBase = (config.public.signalrBase as string) || (config.public.apiBase as string)
+    const url = `${hubBase}${HUB_ROUTES[hub]}`
 
     const conn = new HubConnectionBuilder()
       .withUrl(url, {

@@ -3,6 +3,15 @@
 // sprints rely on, exposes typed runtime config, declares the dark-theme color
 // mode defaults, and wires the global stylesheet plus Google Fonts/GSI script.
 // See .claude/barbershop-frontend-sprints.md S1.1 for the full spec.
+
+// ── Portfolio demo build ────────────────────────────────────────────────────
+// NUXT_PUBLIC_DEMO_MODE=true (set by `npm run generate:demo`) produces the
+// static SPA embedded in PortfolioHub and hosted on Cloudflare: SSR off, no
+// Google sign-in, no service worker, no Sentry unless a DSN is provided, and
+// a banner with the demo logins. Every other build is unchanged.
+const isDemo = process.env.NUXT_PUBLIC_DEMO_MODE === 'true'
+const sentryEnabled = !isDemo || !!process.env.SENTRY_DSN
+
 export default defineNuxtConfig({
   // Build/compat date pinned to keep Nitro/Nuxt feature flags deterministic.
   compatibilityDate: '2025-04-01',
@@ -14,7 +23,9 @@ export default defineNuxtConfig({
   // benefit from paying SSR's extra complexity. routeRules only supports
   // disabling SSR under a true global default, not the reverse, so this is
   // the "opt out the few" shape rather than "opt in the few".
-  ssr: true,
+  // The demo is a static SPA (`nuxt generate`): there is no Node server on
+  // Cloudflare, and the hub iframe gains nothing from server rendering.
+  ssr: !isDemo,
   // The i18n module registers a locale-prefixed variant of every route, and
   // Nitro route rules don't see through that prefix — without the prefixed
   // twins below, /pt-BR/admin etc. would silently SSR the very portals these
@@ -44,7 +55,9 @@ export default defineNuxtConfig({
     '@nuxtjs/color-mode',
     '@vite-pwa/nuxt',
     '@nuxt/eslint',
-    '@sentry/nuxt/module',
+    // Left out of demo builds without a DSN — nothing to report to, and it
+    // keeps the replay integration out of the bundle.
+    ...(sentryEnabled ? ['@sentry/nuxt/module'] : []),
     '@nuxtjs/i18n',
   ],
 
@@ -93,7 +106,12 @@ export default defineNuxtConfig({
     // $development below supplies the local API URL for `nuxt dev`.
     public: {
       apiBase: '',
+      // SignalR hubs origin; empty = same as apiBase (the usual setup).
+      signalrBase: '',
       googleClientId: '',
+      // True only in the Portfolio demo build (see isDemo above); baked into
+      // the static output by `nuxt generate`.
+      demoMode: isDemo,
       // Fully-qualified site origin the i18n module needs to emit hreflang/
       // canonical alternate links from useLocaleHead() — without it every SSR
       // render logs "I18n baseUrl is required..." and skips those SEO tags.
@@ -151,7 +169,8 @@ export default defineNuxtConfig({
         { name: 'theme-color', content: '#0a0a0a' },
       ],
       link: [
-        { rel: 'manifest', href: '/manifest.json' },
+        // No PWA in the demo build, so no manifest either.
+        ...(isDemo ? [] : [{ rel: 'manifest', href: '/manifest.json' }]),
         { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
         { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' },
         {
@@ -160,11 +179,12 @@ export default defineNuxtConfig({
             'https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,600;0,700;1,400&family=DM+Sans:wght@300;400;500&family=DM+Mono:wght@400;500&display=swap',
         },
       ],
-      script: [
-        // Google Identity Services SDK — async + defer so it does not block
-        // first paint; the /login page initialises it on mount.
-        { src: 'https://accounts.google.com/gsi/client', async: true, defer: true },
-      ],
+      // Google Identity Services SDK — async + defer so it does not block
+      // first paint; the /login page initialises it on mount. Not loaded in
+      // the demo build, where Google sign-in is off.
+      script: isDemo
+        ? []
+        : [{ src: 'https://accounts.google.com/gsi/client', async: true, defer: true }],
     },
     // Page-level fade transition (defined in global.css under @layer components).
     pageTransition: { name: 'page', mode: 'out-in' },
@@ -200,6 +220,9 @@ export default defineNuxtConfig({
   // Registers a service worker with auto-update strategy and workbox runtime
   // caching rules aligned with the sprint spec.
   pwa: {
+    // No service worker in the demo build: a stale cache inside the
+    // PortfolioHub iframe would keep serving old assets after a redeploy.
+    disable: isDemo,
     registerType: 'autoUpdate',
     // Manifest identity is baked at build time — per-client instances pass
     // NUXT_PUBLIC_SHOP_NAME as a compose build arg (the frontend image is
