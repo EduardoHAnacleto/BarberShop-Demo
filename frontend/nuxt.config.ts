@@ -44,6 +44,16 @@ export default defineNuxtConfig({
     '/en/my/**': { ssr: false },
   },
 
+  // Pre-compress /_nuxt and the other public assets (gzip + brotli) at build
+  // time; the Node server then sends the compressed copy to browsers that
+  // accept it. Neither it nor the nginx in front (nginx/nginx.conf) compressed
+  // anything, so the ~630 kB entry chunk went out raw — the main reason the
+  // landing and booking pages scored ~0.6 for performance on a mobile
+  // connection. The static demo build is left alone: Cloudflare compresses it.
+  nitro: {
+    compressPublicAssets: !isDemo,
+  },
+
   // Port 3000 is occupied by Grafana in the local dev environment.
   devServer: { port: 3001 },
 
