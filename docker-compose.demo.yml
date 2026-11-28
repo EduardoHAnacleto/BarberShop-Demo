@@ -1,0 +1,77 @@
+# Portfolio demo stack — the API on EF Core InMemory plus a throwaway Redis.
+# No SQL Server, no observability stack. See PORTFOLIO_DEMO.md.
+#
+#   docker compose -f docker-compose.demo.yml up -d --build
+#   → http://localhost:5180/swagger
+#
+# The explicit project name keeps these containers, networks and volumes
+# separate from the full stack in docker-compose.yml (barbershop-*).
+name: barbershop-demo
+
+services:
+
+  redis:
+    image: redis:7-alpine
+    # Cache only: nothing is persisted, and a hard memory cap with LRU
+    # eviction keeps it tiny.
+    command:
+      - redis-server
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+      - --maxmemory
+      - 32mb
+      - --maxmemory-policy
+      - allkeys-lru
+    mem_limit: 64m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: barbershop-demo-api:local
+    environment:
+      ASPNETCORE_ENVIRONMENT: Portfolio
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__Redis: redis:6379
+      # Empty → a random signing key per container start (sessions end on
+      # restart). Deliberately not JWT_KEY, so the full stack's .env value
+      # is never picked up by accident.
+      Jwt__Key: ${DEMO_JWT_KEY:-}
+      # Comma-separated. Empty → localhost:3000/3001 (frontend) and :3010
+      # (PortfolioHub).
+      Cors__AllowedOrigins: ${DEMO_CORS_ALLOWED_ORIGINS:-}
+      Demo__ResetIntervalHours: ${DEMO_RESET_INTERVAL_HOURS:-6}
+      Shop__TimeZone: ${DEMO_SHOP_TIMEZONE:-Pacific/Auckland}
+      Frontend__BaseUrl: ${DEMO_FRONTEND_URL:-http://localhost:3001}
+      # Workstation GC: smallest footprint for a low-traffic demo. The GC
+      # also sizes its heap from mem_limit below.
+      DOTNET_gcServer: "0"
+    ports:
+      - "127.0.0.1:${DEMO_API_PORT:-5180}:8080"
+    mem_limit: 384m
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      # The aspnet base image ships without curl/wget; bash's /dev/tcp is enough.
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/8080
+          && printf 'GET /health HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3
+          && grep -q Healthy <&3
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
