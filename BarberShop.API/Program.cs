@@ -1,3 +1,4 @@
+using BarberShop.API.Demo;
 using BarberShop.API.Extensions;
 using BarberShop.API.Hubs;
 using BarberShop.API.Middleware;
@@ -17,6 +18,14 @@ using System.Reflection;
 using System.Text.Json;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Portfolio = the public demo: EF Core InMemory instead of SQL Server, seeded
+// demo data that resets on a schedule, no outbound email. See BarberShop.API/Demo.
+var isPortfolio = builder.Environment.IsPortfolio();
+if (isPortfolio)
+{
+    builder.AddPortfolioDemoConfiguration();
+}
 
 // =========================
 // Controllers
@@ -76,7 +85,11 @@ var allowedOrigins = builder.Configuration
     .GetSection("Cors:AllowedOrigins")
     .Get<string[]>();
 
-if (allowedOrigins is null || allowedOrigins.Length == 0)
+if (isPortfolio)
+{
+    allowedOrigins = PortfolioDemoExtensions.ResolvePortfolioCorsOrigins(builder.Configuration);
+}
+else if (allowedOrigins is null || allowedOrigins.Length == 0)
 {
     allowedOrigins =
     [
@@ -138,6 +151,10 @@ if (builder.Environment.IsDevelopment())
     builder.Services.AddDbContext<AppDbContext>(options =>
         options.UseInMemoryDatabase("TestDb"));
 }
+else if (isPortfolio)
+{
+    builder.Services.AddPortfolioDatabase(builder.Configuration);
+}
 else
 {
     builder.Services.AddDbContext<AppDbContext>(options =>
@@ -181,6 +198,11 @@ builder.Services.AddSingleton<IShopClock, ShopClock>();
 builder.Services.AddSingleton<TokenService>();
 builder.Services.AddScoped<INotificationPublisher, SignalRNotificationPublisher>();
 
+if (isPortfolio)
+{
+    builder.Services.AddPortfolioDemoServices();
+}
+
 // =========================
 // Health Checks
 // =========================
@@ -190,7 +212,7 @@ var healthChecks = builder.Services.AddHealthChecks()
         name: "redis",
         tags: ["cache", "infrastructure"]);
 
-if (!builder.Environment.IsDevelopment())
+if (!builder.Environment.IsDevelopment() && !isPortfolio)
 {
     healthChecks.AddSqlServer(
         connectionString!,
@@ -213,10 +235,15 @@ builder.Services.AddValidatorsFromAssemblyContaining<LoginValidator>();
 // =========================
 var app = builder.Build();
 
-app.UseForwardedHeaders(new ForwardedHeadersOptions
+var forwardedHeaders = new ForwardedHeadersOptions
 {
     ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
-});
+};
+if (isPortfolio)
+{
+    PortfolioDemoExtensions.TrustPrivateNetworkProxies(forwardedHeaders);
+}
+app.UseForwardedHeaders(forwardedHeaders);
 
 app.UseHttpsRedirection();
 app.UseRouting();
@@ -300,5 +327,10 @@ app.MapHub<UsersHub>("/usersHub").RequireCors("FrontendPolicy");
 app.MapHub<ReviewsHub>("/reviewsHub").RequireCors("FrontendPolicy");
 app.MapHub<ScheduleHub>("/scheduleHub").RequireCors("FrontendPolicy");
 app.MapHub<WorkerSchedulesHub>("/workerSchedulesHub").RequireCors("FrontendPolicy");
+
+if (isPortfolio)
+{
+    await app.InitializePortfolioDemoAsync();
+}
 
 app.Run();
