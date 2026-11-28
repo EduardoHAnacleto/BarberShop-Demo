@@ -1,0 +1,31 @@
+# Portfolio demo of the frontend: the static SPA (ssr off) built by
+# `npm run generate:demo`, served by nginx. Talks to the API demo
+# (BarberShop repo, docker-compose.demo.yml) at DEMO_API_BASE.
+#
+#   docker compose -f docker-compose.demo.yml up -d --build
+#   → http://localhost:8180
+#
+# The hosted demo is the same build on Cloudflare; this container exists to
+# try it locally. Own project name → never touches the full barbershop-* stack.
+name: barbershop-front-demo
+
+services:
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: demo
+      platforms: [linux/amd64]
+      args:
+        # Baked into the static build (the browser calls it directly).
+        NUXT_PUBLIC_API_BASE: "${DEMO_API_BASE:-http://localhost:5180}"
+        DEMO_FRAME_ANCESTORS: "${DEMO_FRAME_ANCESTORS:-'self' http://localhost:3010}"
+    platform: linux/amd64
+    image: barbershop-front-demo:local
+    environment:
+      DEMO_FRAME_ANCESTORS: "${DEMO_FRAME_ANCESTORS:-'self' http://localhost:3010}"
+    ports:
+      - "127.0.0.1:${DEMO_WEB_PORT:-8180}:80"
+    mem_limit: 64m
+    restart: unless-stopped
