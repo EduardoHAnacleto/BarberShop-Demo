@@ -42,13 +42,21 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
 
-  // Reuse the running dev server when present (typical local workflow);
-  // otherwise spin up the preview build for CI runs.
+  // Playwright owns the server in CI, and reuses whatever is already running
+  // locally.
+  //
+  // The command differs by environment on purpose. Locally `npm run dev` is
+  // what a developer already has up, and reuseExistingServer finds it rather
+  // than starting a second one on the same port. In CI reuseExistingServer is
+  // false, so this command is what actually serves the tests — and it has to
+  // be `preview`, which serves the build the job just produced. With
+  // `npm run dev` there, CI would have ignored that build, started a dev
+  // server, and tested something other than what it shipped.
   webServer: {
-    command: 'npm run dev',
+    command: process.env.CI ? 'npm run preview' : 'npm run dev',
     url: process.env.BASE_URL ?? 'http://localhost:3001',
     reuseExistingServer: !process.env.CI,
-    timeout: 60_000,
+    timeout: 120_000,
   },
 
   projects: [
