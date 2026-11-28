@@ -7,7 +7,9 @@ export default defineConfig({
   testDir: './tests/e2e',
   timeout: 30_000,
   retries: 0,
-  reporter: 'html',
+  // CI also prints each test to the job log; the HTML report is uploaded as
+  // an artifact when the job fails.
+  reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'html',
 
   use: {
     // Base URL for page.goto('/login') style navigation. Port 3001 because
@@ -18,9 +20,10 @@ export default defineConfig({
   },
 
   // Reuse the running dev server when present (typical local workflow);
-  // otherwise spin up the preview build for CI runs.
+  // otherwise spin up the preview build for CI runs (after `npm run build`).
+  // On CI nothing else may hold the port: reuseExistingServer is off there.
   webServer: {
-    command: 'npm run dev',
+    command: process.env.CI ? 'npm run preview' : 'npm run dev',
     url: process.env.BASE_URL ?? 'http://localhost:3001',
     reuseExistingServer: !process.env.CI,
     timeout: 60_000,
