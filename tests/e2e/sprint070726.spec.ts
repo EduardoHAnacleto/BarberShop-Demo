@@ -9,7 +9,7 @@
 //   Admin  : admin@barbershop.com          / Admin@123
 //   Worker : james.carter@barbershop.com   / Worker@123   (many appointments)
 //   Client : emily.johnson@example.com     / Client@123
-import { test, expect, seedSession } from './fixtures'
+import { test, expect, seedSession, tokenFor } from './fixtures'
 
 const ADMIN = { email: 'admin@barbershop.com', password: 'Admin@123' }
 const WORKER = { email: 'james.carter@barbershop.com', password: 'Worker@123' }
@@ -36,6 +36,16 @@ function nextMonday(minDaysAhead: number): string {
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
+
+/**
+ * A Monday for the worker-schedule override cases, kept well clear of the
+ * waitlist test's nextMonday(28) and of booking-rules.spec's own stretch
+ * (today + 1000..4000). The override applies to every Monday, so any future
+ * one proves it; this one is just far enough out, over some seventy Mondays,
+ * that no other spec and no leftover from a killed run is sitting in the
+ * slots asserted on.
+ */
+const SCHEDULE_MONDAY = nextMonday(400 + Math.floor(Math.random() * 500))
 
 // Logs in and waits for the client-side redirect away from the login page
 // (which only happens once the JWT cookie is set), so a subsequent navigation
@@ -333,9 +343,9 @@ test.describe('sprint §5.6 — waitlist', () => {
     // Seeding via the API (rather than driving a real "fully booked" day
     // through the UI) keeps this deterministic — see the booking-flow test
     // below for the full UI-driven join.
-    const loginRes = await request.post(`${API_URL}/api/auth/login`, { data: CLIENT })
-    const { token } = await loginRes.json()
-    const authHeader = { Authorization: `Bearer ${token}` }
+    // Cached per account for the process: a fresh login here is one the
+    // suite's 30-per-minute auth budget cannot afford.
+    const authHeader = { Authorization: `Bearer ${await tokenFor(CLIENT)}` }
 
     const joinRes = await request.post(`${API_URL}/api/waitlist`, {
       headers: authHeader,
@@ -376,9 +386,9 @@ test.describe('sprint §5.6 — waitlist', () => {
     // Force the day fully booked by booking every slot the server reports as
     // open for James Carter + Haircut — uses the same availability endpoint
     // the booking page itself calls, so no business hours are hardcoded here.
-    const loginRes = await request.post(`${API_URL}/api/auth/login`, { data: ADMIN })
-    const { token } = await loginRes.json()
-    const authHeader = { Authorization: `Bearer ${token}` }
+    // Cached per account for the process: a fresh login here is one the
+    // suite's 30-per-minute auth budget cannot afford.
+    const authHeader = { Authorization: `Bearer ${await tokenFor(ADMIN)}` }
 
     const availRes = await request.get(
       `${API_URL}/api/workers/1/availability?date=${WAITLIST_DATE}&serviceId=1`,
@@ -449,9 +459,9 @@ test.describe('sprint §5.6 — waitlist', () => {
 
 test.describe('sprint §5.3 — worker schedules', () => {
   test('admin can narrow a worker\'s hours for one day and revert to the shop default', async ({ page, request }) => {
-    const loginRes = await request.post(`${API_URL}/api/auth/login`, { data: ADMIN })
-    const { token } = await loginRes.json()
-    const authHeader = { Authorization: `Bearer ${token}` }
+    // Cached per account for the process: a fresh login here is one the
+    // suite's 30-per-minute auth budget cannot afford.
+    const authHeader = { Authorization: `Bearer ${await tokenFor(ADMIN)}` }
 
     try {
       await loginVia(page, '/login', ADMIN)
@@ -488,7 +498,13 @@ test.describe('sprint §5.3 — worker schedules', () => {
         // grid. The date used to be hardcoded and has since gone by, and the
         // availability endpoint rightly reports a past day as closed — the
         // assertion below was failing on the calendar, not on the override.
-        `${API_URL}/api/workers/1/availability?date=${nextMonday(28)}&serviceId=1`,
+        //
+        // It also must not be nextMonday(28): the waitlist test above books
+        // *every* slot on that date on purpose, to make the day full. This
+        // one asserts 09:00 is free. Whatever cleanup leaves behind — and a
+        // run killed mid-flow leaves the lot — lands on exactly the slot
+        // checked here, and a booked 09:00 reads as a broken override.
+        `${API_URL}/api/workers/1/availability?date=${SCHEDULE_MONDAY}&serviceId=1`,
         { headers: authHeader },
       )
       const { slots } = await availRes.json() as { slots: string[] }

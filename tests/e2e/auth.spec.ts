@@ -5,7 +5,7 @@
 // and leave it locked for every spec that ran afterwards — the single largest
 // source of cascading failures in this suite. It now locks a throwaway account
 // it creates and deletes itself.
-import { test, expect, ADMIN } from './fixtures'
+import { test, expect, seedSession, ADMIN } from './fixtures'
 
 const ADMIN_EMAIL = ADMIN.email
 const ADMIN_PASSWORD = ADMIN.password
@@ -120,20 +120,26 @@ test.describe('auth — login flow', () => {
 // ── Role-based access ─────────────────────────────────────────────────────────
 
 test.describe('auth — role-based redirect', () => {
-  test('user with non-Admin role is redirected to / when accessing /admin', async ({ page }) => {
-    // This test requires a seeded user with the User role.
-    // Seed user: user@barbershop.com / User@123 (role: User).
-    // Skip when the user account is not available in the current environment.
-    test.skip(
-      !process.env.USER_EMAIL || !process.env.USER_PASSWORD,
-      'Set USER_EMAIL and USER_PASSWORD env vars for a seeded User-role account',
-    )
+  test('user with non-Admin role is redirected to / when accessing /admin', async ({ page, api }) => {
+    // Creates the account it needs, rather than waiting for one to exist.
+    //
+    // This used to skip itself unless USER_EMAIL and USER_PASSWORD were set,
+    // which nothing sets, so the one case covering "a signed-in non-admin
+    // cannot reach the admin area" never ran anywhere — the single rule that
+    // keeps a client out of the staff console. UserRoles.User is 1; the
+    // fixture deletes the account on teardown.
+    const user = await api.throwawayUser(1, 'nonadmin')
 
     await page.goto('/login')
-    await fillLoginForm(page, process.env.USER_EMAIL!, process.env.USER_PASSWORD!)
-    await expect(page).toHaveURL('/')
+    await seedSession(page, { email: user.email, password: user.password })
 
-    // Attempting to access /admin after a User login must redirect to /.
+    // Not /admin yet: establish that the account really is signed in, so a
+    // redirect below is the role guard turning it away and not an
+    // unauthenticated bounce, which would pass for the wrong reason.
+    await page.goto('/')
+    await expect(page).toHaveURL('/')
+    await expect(page.getByRole('link', { name: 'Dashboard' })).toHaveCount(0)
+
     await page.goto('/admin')
     await expect(page).toHaveURL('/')
   })

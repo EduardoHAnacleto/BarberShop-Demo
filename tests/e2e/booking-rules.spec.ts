@@ -12,27 +12,62 @@
 import { test, expect, seedSession, API_URL } from './fixtures'
 
 /**
- * A day offset unique to this run, so each execution books into untouched
- * slots. Cleanup removes what these tests create, but a run that is killed
- * part-way would otherwise leave an appointment sitting in the slot the next
- * run wants — and a blocked slot makes a guard look like it is over-refusing.
+ * This run books into its own week of the calendar, far enough out that no
+ * other spec and no leftover from a killed run is sitting in the slots these
+ * tests want — a blocked slot makes a guard look like it is over-refusing.
+ *
+ * Snapped to a Monday, because the shop does not keep the same hours every
+ * day: it is shut on Sunday and opens at 10:30 on Saturday. Some cases below
+ * read the availability grid and name an hour in it, so a run that landed on
+ * a weekend would fail on opening times rather than on the rule under test.
  */
-const RUN_OFFSET = 30 + Math.floor(Math.random() * 300)
+const RUN_MONDAY = (() => {
+  const d = new Date()
+  // A wide window on purpose. At 140 days there were only twenty Mondays to
+  // land on, and a run that died part-way leaves its bookings behind: four
+  // runs in a day already collided often enough that a taken slot made the
+  // conflict guard look like it was refusing a free one. Three thousand days
+  // is some four hundred Mondays, and stays clear of sprint070726.spec's own
+  // stretch (400-900).
+  d.setDate(d.getDate() + 1000 + Math.floor(Math.random() * 3000))
+  while (d.getDay() !== 1) d.setDate(d.getDate() + 1)
+  return d
+})()
 
 /** Wall-clock in the shop's zone, which is what the API stores. No Z, no offset. */
-function shopTime(daysAhead: number, hhmm: string): string {
-  const d = new Date()
-  // Negative offsets mean "in the past" and must stay there.
-  d.setDate(d.getDate() + (daysAhead < 0 ? daysAhead : daysAhead + RUN_OFFSET))
+function stamp(d: Date, hhmm: string): string {
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${hhmm}:00`
+}
+
+/**
+ * A slot in this run's stretch of the calendar. `n` counts weekdays from the
+ * run's Monday — 0..4 is that week, 5 is the Monday after — so every day is
+ * one the shop keeps full hours on (09:00-18:00, closed 12:00-13:00).
+ */
+function slot(n: number, hhmm: string): string {
+  const d = new Date(RUN_MONDAY)
+  d.setDate(d.getDate() + Math.floor(n / 5) * 7 + (n % 5))
+  return stamp(d, hhmm)
+}
+
+/**
+ * A real date relative to today, for the cases about *now*: the past-time
+ * guards, and the grid assertion that has to look at the actual current day.
+ * Deliberately not shifted by the run offset — a "today" that is 300 days out
+ * has no past slots in it, so the assertion would pass for the wrong reason.
+ */
+function fromNow(deltaDays: number, hhmm: string): string {
+  const d = new Date()
+  d.setDate(d.getDate() + deltaDays)
+  return stamp(d, hhmm)
 }
 
 const CLIENT = { email: 'emily.johnson@example.com', password: 'Client@123' }
 
 test.describe('booking — the slot must still be available', () => {
   test('a second client cannot take a slot that is already booked', async ({ api }) => {
-    const when = shopTime(21, '10:00')
+    const when = slot(0, '10:00')
     await api.appointment(when, { customerId: 1 })
 
     const second = await api.tryBook({
@@ -46,11 +81,11 @@ test.describe('booking — the slot must still be available', () => {
   test('an overlapping slot is refused, not just an identical one', async ({ api }) => {
     // A 30-minute service at 11:00 blocks 11:15 as well: the guard compares
     // intervals, not start times.
-    const when = shopTime(21, '11:00')
+    const when = slot(0, '11:00')
     await api.appointment(when)
 
     const overlapping = await api.tryBook({
-      customerId: 2, workerId: 1, serviceId: 1, scheduledFor: shopTime(21, '11:15'), status: 0,
+      customerId: 2, workerId: 1, serviceId: 1, scheduledFor: slot(0, '11:15'), status: 0,
     })
 
     expect(overlapping.status()).toBe(400)
@@ -61,7 +96,7 @@ test.describe('booking — the slot must still be available', () => {
     // offers free slots, so this is the only way the collision ever happens —
     // and the only thing standing between it and a double-booked barber is
     // the server-side guard.
-    const when = shopTime(22, '09:00')
+    const when = slot(1, '09:00')
 
     const [a, b] = await Promise.all([
       api.tryBook({ customerId: 1, workerId: 1, serviceId: 1, scheduledFor: when, status: 0 }),
@@ -76,7 +111,7 @@ test.describe('booking — the slot must still be available', () => {
     // Idempotency as the product needs it: a double-clicked Confirm, or a
     // client retrying after a timeout, must not leave the barber with two
     // bookings for one slot.
-    const when = shopTime(22, '14:00')
+    const when = slot(1, '14:00')
     const body = { customerId: 1, workerId: 1, serviceId: 1, scheduledFor: when, status: 0 }
 
     const first = await api.tryBook(body)
@@ -113,7 +148,7 @@ test.describe('booking — the slot must still be in the future', () => {
 
   test('a day in the past is refused', async ({ api }) => {
     const res = await api.tryBook({
-      customerId: 1, workerId: 1, serviceId: 1, scheduledFor: shopTime(-3, '10:00'), status: 0,
+      customerId: 1, workerId: 1, serviceId: 1, scheduledFor: fromNow(-3, '10:00'), status: 0,
     })
 
     expect(res.status()).toBe(400)
@@ -121,7 +156,7 @@ test.describe('booking — the slot must still be in the future', () => {
 
   test('the availability grid offers nothing before now on the current day', async ({ api, request }) => {
     // The UI side of the same rule: whatever the grid offers must be bookable.
-    const today = shopTime(0, '00:00').slice(0, 10)
+    const today = fromNow(0, '00:00').slice(0, 10)
     const res = await request.get(
       `${API_URL}/api/workers/1/availability?date=${today}&serviceId=1`,
       { headers: api.authHeaders() },
@@ -139,8 +174,8 @@ test.describe('booking — the slot must still be in the future', () => {
 
 test.describe('rescheduling', () => {
   test('moving an appointment onto an occupied slot is refused', async ({ api }) => {
-    const taken = shopTime(23, '10:00')
-    const mine = shopTime(23, '15:00')
+    const taken = slot(2, '10:00')
+    const mine = slot(2, '15:00')
     await api.appointment(taken, { customerId: 1 })
     const b = await api.appointment(mine, { customerId: 2 })
 
@@ -153,10 +188,10 @@ test.describe('rescheduling', () => {
   })
 
   test('moving an appointment into the past is refused', async ({ api }) => {
-    const b = await api.appointment(shopTime(23, '16:00'), { customerId: 2 })
+    const b = await api.appointment(slot(2, '16:00'), { customerId: 2 })
 
     const res = await api.tryReschedule(b.id, {
-      customerId: 2, workerId: 1, serviceId: 1, scheduledFor: shopTime(-1, '10:00'), status: 0,
+      customerId: 2, workerId: 1, serviceId: 1, scheduledFor: fromNow(-1, '10:00'), status: 0,
     })
 
     expect(res.status()).toBe(400)
@@ -166,7 +201,7 @@ test.describe('rescheduling', () => {
   test('saving an appointment on its own slot is not a conflict with itself', async ({ api }) => {
     // Idempotent reschedule: an admin editing the status of an appointment
     // sends the same ScheduledFor back, and that must not read as a clash.
-    const when = shopTime(24, '10:00')
+    const when = slot(3, '10:00')
     const appt = await api.appointment(when, { customerId: 1 })
 
     const res = await api.tryReschedule(appt.id, {
@@ -177,8 +212,8 @@ test.describe('rescheduling', () => {
   })
 
   test('a free slot accepts the move and the old one opens up', async ({ api, request }) => {
-    const from = shopTime(24, '13:00')
-    const to = shopTime(24, '14:00')
+    const from = slot(3, '13:00')
+    const to = slot(3, '14:00')
     const appt = await api.appointment(from, { customerId: 1 })
 
     const res = await api.tryReschedule(appt.id, {
@@ -201,7 +236,7 @@ test.describe('rescheduling', () => {
 test.describe('cancelling', () => {
   test('a cancelled slot becomes available again', async ({ api, request }) => {
     const headers = api.authHeaders()
-    const date = shopTime(25, '00:00').slice(0, 10)
+    const date = slot(4, '00:00').slice(0, 10)
 
     const grid = async () => {
       const res = await request.get(
@@ -215,16 +250,16 @@ test.describe('cancelling', () => {
     // opening times differ by weekday (Saturday starts at 10:30), so a
     // hardcoded 10:00 can be outside hours and look like the cancel failed.
     const before = await grid()
-    const slot = before[0]
-    expect(slot, 'the chosen day must be open with free slots').toBeTruthy()
+    const firstFree = before[0]
+    expect(firstFree, 'the chosen day must be open with free slots').toBeTruthy()
 
-    const appt = await api.appointment(`${date}T${slot}:00`, { customerId: 1 })
-    expect(await grid()).not.toContain(slot)
+    const appt = await api.appointment(`${date}T${firstFree}:00`, { customerId: 1 })
+    expect(await grid()).not.toContain(firstFree)
 
     const cancelled = await request.put(`${API_URL}/api/appointments/${appt.id}`, {
       data: {
         customerId: 1, workerId: 1, serviceId: 1,
-        scheduledFor: `${date}T${slot}:00`, status: 3,
+        scheduledFor: `${date}T${firstFree}:00`, status: 3,
       },
       headers,
     })
@@ -232,13 +267,13 @@ test.describe('cancelling', () => {
 
     // Cancelling has to return the capacity, or a cancelled booking would
     // keep the barber's day blocked.
-    expect(await grid()).toContain(slot)
+    expect(await grid()).toContain(firstFree)
   })
 
   test('a client cancels from the portal and the card moves to past', async ({ page, api }) => {
     // The user-facing half: /my is where a client cancels, and the card has to
     // leave the upcoming column rather than sit there looking live.
-    await api.appointment(shopTime(26, '10:00'), { customerId: 1 })
+    await api.appointment(slot(5, '10:00'), { customerId: 1 })
 
     await page.goto('/login')
     await seedSession(page, CLIENT)

@@ -324,21 +324,39 @@ export class Fixtures {
  */
 const tokenCache = new Map<string, string>()
 
+/**
+ * A token for these credentials, signed in for once per worker process.
+ *
+ * Every raw `request.post('/api/auth/login')` in a spec is a login the cache
+ * cannot see, and the auth endpoint allows 30 per minute per IP for the whole
+ * suite. Going over does not fail the request that went over — it fails some
+ * later test that needed to sign in, and that reads as an application bug.
+ * Use this instead, or `api.authHeaders()` where the admin token will do.
+ */
+export async function tokenFor(
+  creds: { email: string; password: string },
+): Promise<string> {
+  const cached = tokenCache.get(creds.email)
+  if (cached) return cached
+
+  const ctx = await playwrightRequest.newContext()
+  try {
+    const res = await ctx.post(`${API_URL}/api/auth/login`, { data: creds })
+    if (!res.ok()) throw new Error(`login for ${creds.email} failed: ${res.status()}`)
+    const token = (await res.json()).token as string
+    tokenCache.set(creds.email, token)
+    return token
+  } finally {
+    await ctx.dispose()
+  }
+}
+
+/** The same token, planted as the session cookie the app reads. */
 export async function seedSession(
   page: Page,
   creds: { email: string; password: string },
 ): Promise<void> {
-  let token = tokenCache.get(creds.email)
-
-  if (!token) {
-    const ctx = await playwrightRequest.newContext()
-    const res = await ctx.post(`${API_URL}/api/auth/login`, { data: creds })
-    if (!res.ok()) throw new Error(`login for ${creds.email} failed: ${res.status()}`)
-    token = (await res.json()).token as string
-    tokenCache.set(creds.email, token)
-    await ctx.dispose()
-  }
-
+  const token = await tokenFor(creds)
   const origin = new URL(page.url() === 'about:blank' ? BASE_URL : page.url()).origin
   await page.context().addCookies([{ name: 'bs_token', value: token, url: origin }])
 }
