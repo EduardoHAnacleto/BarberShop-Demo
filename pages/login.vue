@@ -2,6 +2,7 @@
 // Login page. Handles email/password and Google Identity Services sign-in.
 // Automatically redirects already-authenticated users to the appropriate page.
 import { safeRedirect } from '~/utils/validation'
+import { GSI_SRC, consumeGoogleSignOut } from '~/utils/googleSignIn'
 
 definePageMeta({ layout: 'default' })
 
@@ -50,11 +51,22 @@ async function handleLogin(): Promise<void> {
 // throws "parameter client_id is not set correctly".
 const googleEnabled = computed(() => !!useRuntimeConfig().public.googleClientId)
 
+// The SDK is loaded by this page alone, and only when sign-in with Google is
+// configured — a deployment without a client ID never downloads it. Rendered
+// into the server HTML for /login, and injected on client-side navigation to
+// it. Leaving the page removes the tag but not window.google, which is what
+// lets logout() call disableAutoSelect() after an in-app sign-in.
+useHead(() => ({
+  script: googleEnabled.value
+    ? [{ src: GSI_SRC, async: true, defer: true, key: 'gsi-client' }]
+    : [],
+}))
+
 // Initialises the Google Identity Services button in the #google-btn container
 // and triggers the One Tap prompt so users already signed into Google on this
 // device get an automatic sign-in popup without clicking anything.
 function initGoogle(): void {
-  // window.google is injected by the GSI script loaded in nuxt.config.ts head.
+  // window.google is injected by the GSI script this page adds via useHead.
   window.google?.accounts.id.initialize({
     client_id: useRuntimeConfig().public.googleClientId as string,
     // Reads rememberMe.value at the moment Google returns the credential so the
@@ -74,6 +86,14 @@ function initGoogle(): void {
     // Improves One Tap support on Safari/Firefox under ITP restrictions.
     itp_support: true,
   })
+
+  // Record a sign-out that happened where the SDK was not loaded — typically
+  // after a full reload on /admin or /my. Must run before prompt(): with
+  // auto_select on, One Tap would otherwise sign the user straight back in,
+  // which is the dead loop Google's docs warn about. See googleSignIn.ts.
+  if (consumeGoogleSignOut()) {
+    window.google?.accounts.id.disableAutoSelect()
+  }
 
   // Renders the visible "Sign in with Google" button as a fallback for when
   // One Tap is suppressed (e.g. user already dismissed it, FedCM blocked).

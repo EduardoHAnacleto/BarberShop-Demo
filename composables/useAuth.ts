@@ -3,6 +3,7 @@
 // See sprint plan S1.4 for the full spec.
 import { jwtDecode } from 'jwt-decode'
 import type { AuthResponse } from '~/types'
+import { markGoogleSignOut } from '~/utils/googleSignIn'
 
 // .NET's default JwtSecurityTokenHandler emits role under the long Microsoft
 // claim URI rather than the short "role" key. We accept either so the same
@@ -198,7 +199,13 @@ export function useAuth() {
     state.value = { token: null, email: null, role: null, userId: null }
     tokenCookie().value = null
     if (import.meta.client) {
+      // Direct when the SDK is in this document — after signing in on /login
+      // it stays loaded across client-side navigation. The marker covers the
+      // case where it is not: after a full reload here the SDK was never
+      // loaded, this call is a no-op, and /login records the sign-out before
+      // showing One Tap instead. See utils/googleSignIn.ts.
       window.google?.accounts.id.disableAutoSelect()
+      markGoogleSignOut()
     }
     navigateTo('/login')
   }

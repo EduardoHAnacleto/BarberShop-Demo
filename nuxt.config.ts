@@ -192,11 +192,11 @@ export default defineNuxtConfig({
             'https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,600;0,700;1,400&family=DM+Sans:wght@300;400;500&family=DM+Mono:wght@400;500&display=swap',
         },
       ],
-      script: [
-        // Google Identity Services SDK — async + defer so it does not block
-        // first paint; the /login page initialises it on mount.
-        { src: 'https://accounts.google.com/gsi/client', async: true, defer: true },
-      ],
+      // No global scripts. Google Identity Services used to be injected here,
+      // so every page downloaded 96 KB of it — 81 KB never run, measured on the
+      // landing page — including pages with no sign-in and deployments with no
+      // Google client ID. pages/login.vue now loads it, and only when Google
+      // sign-in is configured. See utils/googleSignIn.ts.
     },
     // Page-level fade transition (defined in global.css under @layer components).
     pageTransition: { name: 'page', mode: 'out-in' },
