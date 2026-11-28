@@ -49,8 +49,10 @@ their tokens stop working.
 | Client | `client@barbershop.com` | `Client@123` |
 
 These accounts are shared by every visitor, so they **can't be edited, deleted,
-have their password changed or be locked out** by failed logins. Accounts that
-visitors register themselves behave normally. `GET /api/demo` returns the
+have their password changed or be locked out** by failed logins, and logging out
+of one doesn't revoke the server-side sessions of other visitors using it (the
+logout only clears the caller's own token). Accounts that visitors register
+themselves behave normally. `GET /api/demo` returns the
 logins and the next reset time (for a banner in the frontend).
 
 ## Run it

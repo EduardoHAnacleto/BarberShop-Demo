@@ -318,6 +318,31 @@ public class DemoGuardsTests
     }
 
     [Fact]
+    public async Task Logging_out_of_a_demo_account_does_not_revoke_other_visitors_sessions()
+    {
+        var inner = new Mock<IAuthService>(MockBehavior.Strict);
+        var guard = new DemoAuthServiceGuard(
+            inner.Object, UnitOfWorkWith(DemoAdmin()).Object, NullLogger<DemoAuthServiceGuard>.Instance);
+
+        (await guard.LogoutAsync(1)).Success.Should().BeTrue();
+
+        inner.Verify(s => s.LogoutAsync(It.IsAny<int>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Visitor_accounts_still_log_out_through_the_real_service()
+    {
+        var inner = new Mock<IAuthService>();
+        inner.Setup(s => s.LogoutAsync(2)).ReturnsAsync(Result<bool>.Ok(true));
+        var guard = new DemoAuthServiceGuard(
+            inner.Object, UnitOfWorkWith(Visitor()).Object, NullLogger<DemoAuthServiceGuard>.Instance);
+
+        await guard.LogoutAsync(2);
+
+        inner.Verify(s => s.LogoutAsync(2), Times.Once);
+    }
+
+    [Fact]
     public async Task Forgot_password_issues_no_token_for_demo_accounts()
     {
         var inner = new Mock<IAuthService>(MockBehavior.Strict);

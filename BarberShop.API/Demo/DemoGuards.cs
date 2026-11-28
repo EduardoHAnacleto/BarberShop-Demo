@@ -62,7 +62,19 @@ public sealed class DemoAuthServiceGuard(
     public Task<Result<AuthResponseDTO>> GoogleLoginAsync(GoogleLoginDTO dto) => inner.GoogleLoginAsync(dto);
     public Task<Result<AuthResponseDTO>> RegisterAsync(RegisterDTO dto) => inner.RegisterAsync(dto);
     public Task<Result<bool>> UnlockUserAsync(int userId) => inner.UnlockUserAsync(userId);
-    public Task<Result<bool>> LogoutAsync(int userId) => inner.LogoutAsync(userId);
+    // Logout rotates the user's security stamp, which revokes every token of
+    // that account. For a shared demo login that would sign out every other
+    // visitor using it, so the stamp is left alone; the caller's client still
+    // drops its own token. Visitor-registered accounts log out normally.
+    public async Task<Result<bool>> LogoutAsync(int userId)
+    {
+        if (await IsDemoUserAsync(userId))
+        {
+            logger.LogInformation("Logout of shared demo account {UserId}: stamp kept", userId);
+            return Result<bool>.Ok(true);
+        }
+        return await inner.LogoutAsync(userId);
+    }
     public Task<Result<bool>> ResetPasswordAsync(string token, string newPassword)
         => inner.ResetPasswordAsync(token, newPassword);
 
