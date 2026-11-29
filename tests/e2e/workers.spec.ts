@@ -14,6 +14,15 @@ test.beforeEach(async ({ adminPage }) => {
 const rowFor = (page: import('@playwright/test').Page, name: string) =>
   page.locator('tbody tr').filter({ hasText: name })
 
+// Narrows the table to one worker. The table shows 20 rows at a time, sorted
+// by name, and workers the suite cannot delete afterwards (linked to a user
+// or to bookings) pile up across runs: once there were 21, a worker this spec
+// had just created could sort onto the hidden second page, and the edit and
+// delete tests timed out looking for it.
+async function showOnly(page: import('@playwright/test').Page, name: string): Promise<void> {
+  await page.fill('input[type="search"]', name)
+}
+
 test.describe('workers page', () => {
   test('creates a worker and it appears in the table', async ({ adminPage, api }) => {
     // Ten characters minimum, per the form's own validation.
@@ -36,6 +45,7 @@ test.describe('workers page', () => {
     await adminPage.click('button:has-text("Save")')
 
     await expect(adminPage.locator('.toast').filter({ hasText: /created/i })).toBeVisible()
+    await showOnly(adminPage, name)
     await expect(rowFor(adminPage, name)).toBeVisible()
   })
 
@@ -58,6 +68,7 @@ test.describe('workers page', () => {
   test('edits a worker position and change appears in the table', async ({ adminPage, api }) => {
     const worker = await api.worker({ position: 'Junior Barber' })
     await adminPage.reload()
+    await showOnly(adminPage, worker.name)
 
     const row = rowFor(adminPage, worker.name)
     await row.getByRole('button', { name: 'Edit worker' }).click()
@@ -78,6 +89,7 @@ test.describe('workers page', () => {
     // needs a worker with no linked records to exercise the success path.
     const worker = await api.worker()
     await adminPage.reload()
+    await showOnly(adminPage, worker.name)
 
     const row = rowFor(adminPage, worker.name)
     await expect(row).toBeVisible()
@@ -97,6 +109,7 @@ test.describe('workers page', () => {
     // genuinely needs a seeded worker, since the point is the linked history —
     // James Carter is named rather than taken positionally so the test does
     // not silently start exercising whatever sorts first.
+    await showOnly(adminPage, 'James Carter')
     const row = rowFor(adminPage, 'James Carter')
     await expect(row).toBeVisible()
 
