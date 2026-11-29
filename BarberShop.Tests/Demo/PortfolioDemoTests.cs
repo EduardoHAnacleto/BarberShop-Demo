@@ -163,6 +163,76 @@ public class InMemoryIntegrityInterceptorTests
 
         (await db.Services.CountAsync()).Should().Be(1);
     }
+
+    // UX_Appointments_Worker_ScheduledFor_Active holds one *live* booking per
+    // worker and start time: its filter is [AppointmentStatus] IN (0, 1).
+    private static readonly DateTime Slot = new(2030, 1, 8, 10, 0, 0);
+
+    private async Task<int> BookAsync((int WorkerId, int CustomerId, int ServiceId, int AppointmentId) ids, Status status)
+    {
+        await using var db = NewContext();
+        var appointment = NewBooking(ids, status);
+        db.Appointments.Add(appointment);
+        await db.SaveChangesAsync();
+        return appointment.Id;
+    }
+
+    private static Appointment NewBooking((int WorkerId, int CustomerId, int ServiceId, int AppointmentId) ids, Status status)
+        => new()
+        {
+            WorkerId = ids.WorkerId, CustomerId = ids.CustomerId, ServiceId = ids.ServiceId,
+            ScheduledFor = Slot, Status = status, ServicePrice = 10,
+        };
+
+    [Fact]
+    public async Task Two_live_bookings_for_one_worker_and_start_time_violate_the_booking_key()
+    {
+        var ids = await SeedBookingAsync();
+        await BookAsync(ids, Status.Scheduled);
+
+        var act = () => BookAsync(ids, Status.OnGoing);
+
+        await act.Should().ThrowAsync<DbUpdateException>()
+            .WithMessage("*UX_Appointments_Worker_ScheduledFor_Active*");
+    }
+
+    [Fact]
+    public async Task A_cancelled_or_completed_booking_does_not_hold_its_slot()
+    {
+        var ids = await SeedBookingAsync();
+        await BookAsync(ids, Status.Cancelled);
+        await BookAsync(ids, Status.Completed);
+
+        var act = () => BookAsync(ids, Status.Scheduled);
+
+        await act.Should().NotThrowAsync();
+    }
+
+    [Fact]
+    public async Task Cancelling_a_booking_and_rebooking_its_slot_in_one_save_is_allowed()
+    {
+        var ids = await SeedBookingAsync();
+        var first = await BookAsync(ids, Status.Scheduled);
+
+        await using var db = NewContext();
+        (await db.Appointments.SingleAsync(a => a.Id == first)).Status = Status.Cancelled;
+        db.Appointments.Add(NewBooking(ids, Status.Scheduled));
+
+        await db.Invoking(c => c.SaveChangesAsync()).Should().NotThrowAsync();
+    }
+
+    [Fact]
+    public async Task Reactivating_a_cancelled_booking_over_a_live_one_is_rejected()
+    {
+        var ids = await SeedBookingAsync();
+        var cancelled = await BookAsync(ids, Status.Cancelled);
+        await BookAsync(ids, Status.Scheduled);
+
+        await using var db = NewContext();
+        (await db.Appointments.SingleAsync(a => a.Id == cancelled)).Status = Status.Scheduled;
+
+        await db.Invoking(c => c.SaveChangesAsync()).Should().ThrowAsync<DbUpdateException>();
+    }
 }
 
 public class DemoDataSeederTests

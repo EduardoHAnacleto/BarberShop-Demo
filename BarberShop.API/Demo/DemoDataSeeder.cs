@@ -346,6 +346,9 @@ public static class DemoDataSeeder
             Worker = worker,
             Customer = customer,
             Service = service,
+            // The price snapshot the API takes when a booking is made; revenue
+            // figures are summed from it, not from today's Service.Price.
+            ServicePrice = service.Price,
             ScheduledFor = DateTime.SpecifyKind(start, DateTimeKind.Unspecified),
             Status = status,
             // Booked a few days ahead of time, never in the future.

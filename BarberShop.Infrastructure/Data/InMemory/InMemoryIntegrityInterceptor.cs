@@ -1,5 +1,7 @@
 using System.Linq.Expressions;
+using System.Globalization;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -18,7 +20,8 @@ namespace BarberShop.Infrastructure.Data.InMemory;
 // Registered only for the Portfolio (InMemory) environment. It re-creates the
 // constraints of database/schema.sql — the script that builds the production
 // database — before every SaveChanges:
-//   * unique indexes declared in the EF model,
+//   * unique indexes declared in the EF model, honouring their filter
+//     (HasFilter) so a filtered index binds only the rows it selects,
 //   * FK existence for inserted/updated dependents,
 //   * ON DELETE CASCADE for the FKs listed in DatabaseCascadeRules, and
 //     NO ACTION (reject the delete) for every other FK.
@@ -190,16 +193,25 @@ public sealed class InMemoryIntegrityInterceptor : SaveChangesInterceptor
             if (values.Any(v => v is null))
                 continue;
 
+            // A row the filter leaves out is not in the index at all: a
+            // cancelled booking does not hold its slot.
+            var filter = IndexFilter(index);
+            if (!Satisfies(entry, filter))
+                continue;
+
             var clash = false;
 
-            foreach (var storeKey in QueryKeysMatching(context, entry.Metadata, index.Properties, values))
+            foreach (var storeKey in QueryKeysMatching(context, entry.Metadata, index.Properties, values, filter))
             {
                 if (KeyEquals(storeKey, ownKey))
                     continue;
+                // A tracked copy may already be on its way out of the index —
+                // deleted, moved, or changed to a status the filter excludes.
                 var tracked = FindTracked(context, entry.Metadata, storeKey);
                 if (tracked is null
                     || (tracked.State != EntityState.Deleted
-                        && KeyEquals(CurrentValues(tracked, index.Properties), values)))
+                        && KeyEquals(CurrentValues(tracked, index.Properties), values)
+                        && Satisfies(tracked, filter)))
                 {
                     clash = true;
                     break;
@@ -210,18 +222,125 @@ public sealed class InMemoryIntegrityInterceptor : SaveChangesInterceptor
                 .Where(e => e.Metadata == entry.Metadata
                             && e.Entity != entry.Entity
                             && e.State is EntityState.Added or EntityState.Modified)
-                .Any(e => KeyEquals(CurrentValues(e, index.Properties), values));
+                .Any(e => KeyEquals(CurrentValues(e, index.Properties), values) && Satisfies(e, filter));
 
             if (clash)
             {
                 throw new DbUpdateException(
-                    $"Cannot insert duplicate key in unique index on " +
+                    $"Cannot insert duplicate key in unique index " +
+                    $"'{index.GetDatabaseName() ?? index.Name}' on " +
                     $"'{entry.Metadata.DisplayName()}' " +
                     $"({string.Join(", ", index.Properties.Select(p => p.Name))}) " +
                     $"[InMemory emulation of database/schema.sql].");
             }
         }
     }
+
+    // ── Filtered indexes ───────────────────────────────────────────────────
+    //
+    // HasFilter is raw SQL for SQL Server. The shapes the model uses are
+    // understood — "[Column] IN (0, 1)" and "[Column] IS NOT NULL", joined by
+    // AND — and anything else throws, so a new filter can never be silently
+    // ignored: seeding the demo saves every table, so it fails at startup.
+
+    private sealed record FilterCondition(IProperty Property, object?[]? AllowedValues);
+
+    private static readonly Regex InClause = new(
+        @"^\[(?<column>[^\]]+)\]\s+IN\s*\((?<values>[^)]*)\)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex NotNullClause = new(
+        @"^\[(?<column>[^\]]+)\]\s+IS\s+NOT\s+NULL$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex QuotedString = new(
+        @"^N?'(?<text>(?:[^']|'')*)'$",
+        RegexOptions.CultureInvariant);
+
+    private static IReadOnlyList<FilterCondition> IndexFilter(IIndex index)
+    {
+        var filter = index.GetFilter();
+        if (string.IsNullOrWhiteSpace(filter))
+            return [];
+
+        var conditions = new List<FilterCondition>();
+        foreach (var raw in Regex.Split(filter.Trim(), @"\s+AND\s+", RegexOptions.IgnoreCase))
+        {
+            var clause = raw.Trim();
+            while (clause.StartsWith('(') && clause.EndsWith(')'))
+                clause = clause[1..^1].Trim();
+
+            if (InClause.Match(clause) is { Success: true } inList)
+            {
+                var property = FilterColumn(index, inList.Groups["column"].Value, filter);
+                var allowed = inList.Groups["values"].Value
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Select(literal => FilterLiteral(property, literal, filter))
+                    .ToArray();
+                conditions.Add(new FilterCondition(property, allowed));
+            }
+            else if (NotNullClause.Match(clause) is { Success: true } notNull)
+            {
+                conditions.Add(new FilterCondition(
+                    FilterColumn(index, notNull.Groups["column"].Value, filter), null));
+            }
+            else
+            {
+                throw UnsupportedFilter(index, filter);
+            }
+        }
+
+        return conditions;
+    }
+
+    private static IProperty FilterColumn(IIndex index, string column, string filter)
+        => index.DeclaringEntityType.GetProperties().FirstOrDefault(p =>
+               string.Equals(p.GetColumnName(), column, StringComparison.OrdinalIgnoreCase)
+               || string.Equals(p.Name, column, StringComparison.OrdinalIgnoreCase))
+           ?? throw UnsupportedFilter(index, filter);
+
+    // The SQL literal as the property's CLR value: integers (also for enums,
+    // which are stored as their number) and quoted strings.
+    private static object? FilterLiteral(IProperty property, string literal, string filter)
+    {
+        var type = Nullable.GetUnderlyingType(property.ClrType) ?? property.ClrType;
+
+        if (literal.Equals("NULL", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        if (type == typeof(string) && QuotedString.Match(literal) is { Success: true } quoted)
+            return quoted.Groups["text"].Value.Replace("''", "'");
+
+        if (long.TryParse(literal, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number))
+        {
+            if (type.IsEnum)
+                return Enum.ToObject(type, number);
+            if (type == typeof(bool))
+                return number != 0;
+            if (type.IsPrimitive || type == typeof(decimal))
+                return Convert.ChangeType(number, type, CultureInfo.InvariantCulture);
+        }
+
+        throw new NotSupportedException(
+            $"Cannot read the literal {literal} in the index filter \"{filter}\" " +
+            $"as a value of {property.DeclaringType.DisplayName()}.{property.Name} " +
+            $"[InMemory emulation of database/schema.sql].");
+    }
+
+    private static NotSupportedException UnsupportedFilter(IIndex index, string filter)
+        => new(
+            $"The filter \"{filter}\" of index '{index.GetDatabaseName() ?? index.Name}' on " +
+            $"'{index.DeclaringEntityType.DisplayName()}' is not understood by the InMemory " +
+            $"emulation. Teach InMemoryIntegrityInterceptor.IndexFilter its shape.");
+
+    private static bool Satisfies(EntityEntry entry, IReadOnlyList<FilterCondition> filter)
+        => filter.All(condition =>
+        {
+            var value = entry.Property(condition.Property.Name).CurrentValue;
+            return condition.AllowedValues is null
+                ? value is not null
+                : condition.AllowedValues.Any(allowed => Equals(allowed, value));
+        });
 
     // ── Store queries (generic over the entity CLR type) ───────────────────
 
@@ -237,10 +356,11 @@ public sealed class InMemoryIntegrityInterceptor : SaveChangesInterceptor
 
     private static List<object?[]> QueryKeysMatching(
         DbContext context, IEntityType entityType,
-        IReadOnlyList<IProperty> properties, object?[] values)
+        IReadOnlyList<IProperty> properties, object?[] values,
+        IReadOnlyList<FilterCondition>? filter = null)
         => (List<object?[]>)QueryKeysMethod
             .MakeGenericMethod(entityType.ClrType)
-            .Invoke(null, [context, entityType, properties, values])!;
+            .Invoke(null, [context, entityType, properties, values, filter ?? []])!;
 
     private static bool PrincipalExistsInStore(DbContext context, IForeignKey fk, object?[] values)
         => QueryKeysMatching(context, fk.PrincipalEntityType, fk.PrincipalKey.Properties, values).Count > 0;
@@ -252,7 +372,8 @@ public sealed class InMemoryIntegrityInterceptor : SaveChangesInterceptor
 
     private static List<object?[]> QueryKeysCore<TEntity>(
         DbContext context, IEntityType entityType,
-        IReadOnlyList<IProperty> properties, object?[] values) where TEntity : class
+        IReadOnlyList<IProperty> properties, object?[] values,
+        IReadOnlyList<FilterCondition> filter) where TEntity : class
     {
         var primaryKey = entityType.FindPrimaryKey()!.Properties;
 
@@ -261,7 +382,7 @@ public sealed class InMemoryIntegrityInterceptor : SaveChangesInterceptor
         // of the Worker ↔ Service many-to-many.
         return Set<TEntity>(context, entityType)
             .AsNoTracking()
-            .Where(Matching<TEntity>(properties, values))
+            .Where(Matching<TEntity>(properties, values, filter))
             .AsEnumerable()
             .Select(e => primaryKey
                 .Select(p => p.GetGetter().GetClrValueUsingContainingEntity(e))
@@ -285,23 +406,40 @@ public sealed class InMemoryIntegrityInterceptor : SaveChangesInterceptor
             : context.Set<TEntity>();
 
     private static Expression<Func<TEntity, bool>> Matching<TEntity>(
-        IReadOnlyList<IProperty> properties, object?[] values)
+        IReadOnlyList<IProperty> properties, object?[] values,
+        IReadOnlyList<FilterCondition>? filter = null)
     {
         var parameter = Expression.Parameter(typeof(TEntity), "e");
         Expression? body = null;
 
         for (var i = 0; i < properties.Count; i++)
         {
-            var property = properties[i];
-            var access = Expression.Call(
-                typeof(EF), nameof(EF.Property), [property.ClrType],
-                parameter, Expression.Constant(property.Name));
-            var equal = Expression.Equal(access, Expression.Constant(values[i], property.ClrType));
+            var equal = Expression.Equal(
+                Access(parameter, properties[i]),
+                Expression.Constant(values[i], properties[i].ClrType));
             body = body is null ? equal : Expression.AndAlso(body, equal);
+        }
+
+        foreach (var condition in filter ?? [])
+        {
+            var access = Access(parameter, condition.Property);
+            var type = condition.Property.ClrType;
+            var test = condition.AllowedValues is null
+                ? Expression.NotEqual(access, Expression.Constant(null, type))
+                : condition.AllowedValues
+                    .Select(allowed => (Expression)Expression.Equal(access, Expression.Constant(allowed, type)))
+                    .DefaultIfEmpty(Expression.Constant(false))
+                    .Aggregate(Expression.OrElse);
+            body = body is null ? test : Expression.AndAlso(body, test);
         }
 
         return Expression.Lambda<Func<TEntity, bool>>(body!, parameter);
     }
+
+    private static MethodCallExpression Access(ParameterExpression entity, IProperty property)
+        => Expression.Call(
+            typeof(EF), nameof(EF.Property), [property.ClrType],
+            entity, Expression.Constant(property.Name));
 
     // ── Change-tracker helpers ─────────────────────────────────────────────
 
