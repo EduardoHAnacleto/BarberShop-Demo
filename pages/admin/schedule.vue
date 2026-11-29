@@ -12,7 +12,14 @@ definePageMeta({ layout: 'admin', middleware: 'admin' })
 // ── Stores ─────────────────────────────────────────────────────────────────
 
 const scheduleStore = useScheduleStore()
-const { schedules, closures, loading, error } = storeToRefs(scheduleStore)
+const {
+  schedules,
+  closures,
+  schedulesLoading,
+  closuresLoading,
+  schedulesError,
+  closuresError,
+} = storeToRefs(scheduleStore)
 
 // ── Weekly schedule ────────────────────────────────────────────────────────
 
@@ -38,8 +45,13 @@ const rowSaving = reactive<Record<number, boolean>>({})
 // a refetch; everything else is re-seeded from the server.
 const dirtyRows = reactive(new Set<number>())
 
+// Edit counter per row, so a save only clears the dirty flag when nothing was
+// typed into the row while the request was in flight.
+const rowEdits: Record<number, number> = {}
+
 function markDirty(id: number): void {
   dirtyRows.add(id)
+  rowEdits[id] = (rowEdits[id] ?? 0) + 1
 }
 
 // Seeds the draft from the server data, preserving rows with unsaved edits.
@@ -83,7 +95,8 @@ async function saveRow(id: number): Promise<void> {
   if (!row) return
 
   rowSaving[id] = true
-  await scheduleStore.updateSchedule(id, {
+  const editsAtSave = rowEdits[id]
+  const ok = await scheduleStore.updateSchedule(id, {
     dayOfWeek: row.dayOfWeek,
     isOpen: row.isOpen,
     openTime: toApiTime(row.openTime ?? '') ?? undefined,
@@ -91,6 +104,13 @@ async function saveRow(id: number): Promise<void> {
     breakStart: toApiTime(row.breakStart ?? '') ?? undefined,
     breakEnd: toApiTime(row.breakEnd ?? '') ?? undefined,
   })
+  // Saved: the row has no unsaved edits any more, so the next refetch may
+  // re-seed it. The flag used to stay set forever, and the watcher above then
+  // skipped this row on every later refetch. Another admin's change to the
+  // same day never reached the screen, and the next Save here sent the stale
+  // values back, silently reverting it. A failed save keeps the flag, so the
+  // operator's edit is not lost.
+  if (ok && rowEdits[id] === editsAtSave) dirtyRows.delete(id)
   rowSaving[id] = false
 }
 
@@ -185,12 +205,6 @@ onMounted(() => {
 <template>
   <div class="p-6 space-y-8">
 
-    <!--
-      Load failure, surfaced instead of falling through to the empty state.
-      Without this an API outage read as "no records", which the operator has
-      no way to distinguish from a genuinely empty table.
-    -->
-    <UiErrorState :message="error" @retry="scheduleStore.fetchSchedule()" />
     <!-- Page header -->
     <div>
       <h1 class="font-display text-2xl text-primary">Schedule</h1>
@@ -200,6 +214,15 @@ onMounted(() => {
     <!-- ── Section 1: Weekly schedule ──────────────────────────────────── -->
     <section class="space-y-3">
       <h2 class="font-display text-lg text-primary">Weekly hours</h2>
+
+      <!--
+        Load failure, surfaced instead of falling through to the empty state.
+        Without this an API outage read as "no records", which the operator has
+        no way to distinguish from a genuinely empty table. Each list has its
+        own error and its own Retry: there used to be one of each for both, so
+        retrying the weekly hours hid a closures failure that was still there.
+      -->
+      <UiErrorState :message="schedulesError" @retry="scheduleStore.fetchSchedule()" />
 
       <div class="table-wrapper">
         <table class="table">
@@ -215,7 +238,7 @@ onMounted(() => {
             </tr>
           </thead>
           <tbody>
-            <template v-if="loading && sortedSchedules.length === 0">
+            <template v-if="schedulesLoading && sortedSchedules.length === 0">
               <tr v-for="i in 7" :key="i">
                 <td colspan="7"><UiSkeleton height="h-12" /></td>
               </tr>
@@ -297,6 +320,8 @@ onMounted(() => {
         </button>
       </div>
 
+      <UiErrorState :message="closuresError" @retry="scheduleStore.fetchClosures()" />
+
       <div class="table-wrapper">
         <table class="table">
           <thead>
@@ -308,7 +333,16 @@ onMounted(() => {
             </tr>
           </thead>
           <tbody>
-            <tr v-if="closures.length === 0">
+            <!--
+              "No closures scheduled" is a claim about the data, so it is only
+              made once the closures have actually loaded: not while they are
+              loading, and not when the load failed (the error above says so).
+            -->
+            <tr v-if="closures.length === 0 && closuresLoading">
+              <td colspan="4"><UiSkeleton height="h-12" /></td>
+            </tr>
+
+            <tr v-else-if="closures.length === 0 && !closuresError">
               <td colspan="4" class="text-center text-muted py-8">No closures scheduled</td>
             </tr>
 
