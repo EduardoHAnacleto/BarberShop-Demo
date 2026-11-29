@@ -12,6 +12,7 @@ import type {
   AppointmentStatus,
   Worker,
   Customer,
+  CreatedCustomer,
   Service,
   User,
   UserRequest,
@@ -257,7 +258,8 @@ export function useApi() {
       updateMe: (body: Partial<Customer>) => put<Customer>('/api/customers/me', body),
       // Completed-visit progress toward the next configurable reward.
       myLoyalty: () => get<LoyaltyStatus>('/api/customers/me/loyalty'),
-      create: (body: Partial<Customer>) => post<Customer>('/api/customers', body),
+      // Answers with a bookingToken alongside the record; see CreatedCustomer.
+      create: (body: Partial<Customer>) => post<CreatedCustomer>('/api/customers', body),
       update: (id: number, body: Partial<Customer>) =>
         put<Customer>(`/api/customers/${id}`, body),
       delete: (id: number) => del<null>(`/api/customers/${id}`),

@@ -40,6 +40,18 @@ export interface Customer {
   phoneNumber: string
 }
 
+// What POST /api/customers answers with: the new record, plus proof that this
+// visit created it.
+export interface CreatedCustomer extends Customer {
+  /**
+   * Short-lived proof that the caller created this customer. A booking for a
+   * customer that is not the caller's own linked record must send it back
+   * (see AppointmentRequest.bookingToken). Null when the caller is staff
+   * (Admin/Worker), who book for anyone without one.
+   */
+  bookingToken: string | null
+}
+
 // A service offered by the barbershop (e.g. Haircut, Beard Trim).
 export interface Service {
   id: number
@@ -103,6 +115,13 @@ export interface AppointmentRequest {
   scheduledFor: string
   status: AppointmentStatus
   extraDetails?: string
+  /**
+   * The bookingToken from creating this customer (see CreatedCustomer).
+   * Required when the caller is anonymous, or signed in and booking for a
+   * customer other than their own linked one; the API answers 403 without it.
+   * Staff, and a client booking for their own record, leave it out.
+   */
+  bookingToken?: string
 }
 
 // Payload for booking a weekly-recurring series in one request.
@@ -115,6 +134,8 @@ export interface RecurringAppointmentRequest {
   extraDetails?: string
   /** Total number of occurrences to attempt, including the first (1–12). */
   repeatWeeks: number
+  /** Same rule as AppointmentRequest.bookingToken. */
+  bookingToken?: string
 }
 
 // Outcome of a recurring booking: what was actually created vs. skipped

@@ -1,5 +1,6 @@
 // Unit tests for pages/book/index.vue — the customer record reused across
-// booking attempts, and the ordering of worker-roster requests.
+// booking attempts, the booking token that travels with it, and the ordering
+// of worker-roster requests.
 //
 // The step components are replaced with bare stubs: the page is what is under
 // test, and driving it through the stubs' events is exactly how the real steps
@@ -22,6 +23,7 @@ const api = vi.hoisted(() => ({
   availability: vi.fn(),
   customersCreate: vi.fn(),
   appointmentsCreate: vi.fn(),
+  appointmentsCreateRecurring: vi.fn(),
   usersMe: vi.fn(),
   customersMe: vi.fn(),
 }))
@@ -32,7 +34,7 @@ mockNuxtImport('useApi', () => () => ({
     reviews: { summary: api.reviewsSummary },
     workers: { workersByService: api.workersByService, availability: api.availability },
     customers: { create: api.customersCreate, me: api.customersMe },
-    appointments: { create: api.appointmentsCreate },
+    appointments: { create: api.appointmentsCreate, createRecurring: api.appointmentsCreateRecurring },
     users: { me: api.usersMe },
   },
 }))
@@ -135,7 +137,10 @@ async function reachConfirmStep(w: VueWrapper): Promise<void> {
   expect(step(w, 'BookingStepConfirm').exists()).toBe(true)
 }
 
-async function confirm(w: VueWrapper, payload: { name: string; email: string; phone: string }) {
+async function confirm(
+  w: VueWrapper,
+  payload: { name: string; email: string; phone: string; repeatWeeks?: number },
+) {
   step(w, 'BookingStepConfirm').vm.$emit('confirm', payload)
   await flushPromises()
 }
@@ -233,6 +238,144 @@ describe('booking — a signed-in client books as their own record', () => {
     await reachConfirmStep(wrapper)
 
     expect(step(wrapper, 'BookingStepConfirm').props('contactLocked')).toBe(false)
+  })
+})
+
+// ── Booking token ─────────────────────────────────────────────────────────────
+
+describe('booking — the booking token', () => {
+  // The API refuses an anonymous booking, or one for a customer other than the
+  // caller's own linked record, unless it carries the token issued when that
+  // customer was created — so nobody can book (and mail) an existing customer
+  // by guessing their id. The page has to send the right token, every time.
+  const alice = { name: 'Alice Silva', email: 'alice@example.com', phone: '+64 21 555 0000' }
+  const typo = { ...alice, email: 'alice@exmaple.com' }
+  const slotTaken = { response: { status: 409, data: 'Slot taken' } }
+  const tokenRefused = {
+    response: { status: 403, data: 'This booking needs the customer details entered in this visit.' },
+  }
+  const bookings = () => api.appointmentsCreate.mock.calls.map(([body]) => body)
+
+  it('sends the token issued with the customer it has just created', async () => {
+    api.customersCreate.mockResolvedValueOnce({ id: 11, bookingToken: 'tok-a' })
+    api.appointmentsCreate.mockResolvedValueOnce({ id: 99 })
+
+    const wrapper = await mountPage()
+    await reachConfirmStep(wrapper)
+    await confirm(wrapper, alice)
+
+    expect(bookings()).toEqual([expect.objectContaining({ customerId: 11, bookingToken: 'tok-a' })])
+    expect(router.push).toHaveBeenCalled()
+  })
+
+  it('sends it with a weekly series too', async () => {
+    api.customersCreate.mockResolvedValueOnce({ id: 11, bookingToken: 'tok-a' })
+    api.appointmentsCreateRecurring.mockResolvedValueOnce({
+      recurrenceId: 'r-1', created: [{ id: 99 }], skippedDates: [],
+    })
+
+    const wrapper = await mountPage()
+    await reachConfirmStep(wrapper)
+    await confirm(wrapper, { ...alice, repeatWeeks: 4 })
+
+    expect(api.appointmentsCreateRecurring).toHaveBeenCalledWith(
+      expect.objectContaining({ customerId: 11, repeatWeeks: 4, bookingToken: 'tok-a' }),
+    )
+  })
+
+  it('sends it for a signed-in user with no linked customer, whose record the page creates', async () => {
+    auth.signedIn = true
+    api.usersMe.mockResolvedValue({ id: 42, customerId: null, workerId: null })
+    api.customersCreate.mockResolvedValueOnce({ id: 11, bookingToken: 'tok-a' })
+    api.appointmentsCreate.mockResolvedValueOnce({ id: 99 })
+
+    const wrapper = await mountPage()
+    await reachConfirmStep(wrapper)
+    await confirm(wrapper, alice)
+
+    expect(bookings()).toEqual([expect.objectContaining({ customerId: 11, bookingToken: 'tok-a' })])
+  })
+
+  it('reuses the cached record together with its own token on a retry', async () => {
+    api.customersCreate.mockResolvedValueOnce({ id: 11, bookingToken: 'tok-a' })
+    api.appointmentsCreate.mockRejectedValueOnce(slotTaken).mockResolvedValueOnce({ id: 99 })
+
+    const wrapper = await mountPage()
+    await reachConfirmStep(wrapper)
+    await confirm(wrapper, alice)
+    await confirm(wrapper, alice)
+
+    expect(api.customersCreate).toHaveBeenCalledTimes(1)
+    expect(bookings()).toEqual([
+      expect.objectContaining({ customerId: 11, bookingToken: 'tok-a' }),
+      expect.objectContaining({ customerId: 11, bookingToken: 'tok-a' }),
+    ])
+  })
+
+  it("books a corrected record with that record's new token, not the old one", async () => {
+    api.customersCreate
+      .mockResolvedValueOnce({ id: 11, bookingToken: 'tok-a' })
+      .mockResolvedValueOnce({ id: 12, bookingToken: 'tok-b' })
+    api.appointmentsCreate.mockRejectedValueOnce(slotTaken).mockResolvedValueOnce({ id: 99 })
+
+    const wrapper = await mountPage()
+    await reachConfirmStep(wrapper)
+    await confirm(wrapper, typo)
+    await confirm(wrapper, alice)
+
+    expect(bookings()[1]).toEqual(expect.objectContaining({ customerId: 12, bookingToken: 'tok-b' }))
+  })
+
+  it('sends no token for a signed-in client booking for their own linked record', async () => {
+    auth.signedIn = true
+    api.usersMe.mockResolvedValue({ id: 42, customerId: 7, workerId: null })
+    api.customersMe.mockResolvedValue({ id: 7, name: 'Emily', email: 'emily@example.com', phoneNumber: '555' })
+    api.appointmentsCreate.mockResolvedValueOnce({ id: 99 })
+
+    const wrapper = await mountPage()
+    await reachConfirmStep(wrapper)
+    await confirm(wrapper, { name: 'Emily', email: 'emily@example.com', phone: '555' })
+
+    expect(bookings()).toHaveLength(1)
+    expect(bookings()[0]).toEqual(expect.objectContaining({ customerId: 7 }))
+    expect(bookings()[0]).not.toHaveProperty('bookingToken')
+  })
+
+  it('sends no token when the API issued none (a staff caller)', async () => {
+    api.customersCreate.mockResolvedValueOnce({ id: 11, bookingToken: null })
+    api.appointmentsCreate.mockResolvedValueOnce({ id: 99 })
+
+    const wrapper = await mountPage()
+    await reachConfirmStep(wrapper)
+    await confirm(wrapper, alice)
+
+    expect(bookings()[0]).not.toHaveProperty('bookingToken')
+  })
+
+  it('recovers from a refused token: says so, and the retry creates a fresh customer and token', async () => {
+    // Typically a token that expired while the visitor sat on the confirm
+    // step. Reusing the cached record would be refused again on every retry.
+    api.customersCreate
+      .mockResolvedValueOnce({ id: 11, bookingToken: 'tok-a' })
+      .mockResolvedValueOnce({ id: 12, bookingToken: 'tok-b' })
+    api.appointmentsCreate.mockRejectedValueOnce(tokenRefused).mockResolvedValueOnce({ id: 99 })
+
+    const wrapper = await mountPage()
+    await reachConfirmStep(wrapper)
+    await confirm(wrapper, alice)
+
+    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/couldn't confirm your contact details/))
+    expect(router.push).not.toHaveBeenCalled()
+    // Still on the confirm step and not busy, so the user can press Confirm again.
+    expect(step(wrapper, 'BookingStepConfirm').props('submitting')).toBe(false)
+
+    // The same details, unchanged: still a fresh record, because the old
+    // one's token is no good.
+    await confirm(wrapper, alice)
+
+    expect(api.customersCreate).toHaveBeenCalledTimes(2)
+    expect(bookings()[1]).toEqual(expect.objectContaining({ customerId: 12, bookingToken: 'tok-b' }))
+    expect(router.push).toHaveBeenCalled()
   })
 })
 

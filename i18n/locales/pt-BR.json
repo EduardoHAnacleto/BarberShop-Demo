@@ -143,6 +143,7 @@
     "joinedWaitlist": "Você está na lista de espera — enviaremos um e-mail se um horário abrir.",
     "couldNotJoinWaitlist": "Não foi possível entrar na lista de espera",
     "bookingFailed": "Falha ao agendar. Tente novamente.",
+    "contactDetailsNotConfirmed": "Não foi possível confirmar seus dados de contato para este agendamento. Confira-os e toque em Confirmar Agendamento novamente.",
     "recurringAllSkipped": "Nenhuma semana da série estava disponível — todas as datas conflitaram com agendamentos existentes."
   },
   "bookingSuccess": {

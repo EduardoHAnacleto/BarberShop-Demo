@@ -70,9 +70,25 @@ const submitting = ref(false)
 // anything typed there would not be used (see StepConfirm).
 const existingCustomerId = ref<number | null>(null)
 
-// The customer record this page created on an earlier attempt, and the contact
-// details it was created with. Reused only while the details are unchanged.
-let createdCustomer: { id: number; contactKey: string } | null = null
+// The customer record this page created on an earlier attempt, the contact
+// details it was created with, and the booking token the API issued with it.
+// Reused only while the details are unchanged.
+//
+// The token is the API's proof that this visit created that customer: without
+// it, an anonymous caller could book (and so mail confirmations and reminders
+// to) any existing customer just by sending their id. It travels with the
+// record because it belongs to it — a reused record books with its own token,
+// a new record with the new one. Null when the API issues none (staff callers,
+// who need none).
+let createdCustomer: { id: number; contactKey: string; bookingToken: string | null } | null = null
+
+// Whether an error from the appointment POST is the API refusing the booking
+// token: missing, expired, or not the one issued for this customer. There is
+// no other 403 on that endpoint, so the status says it — the body is the API's
+// own English sentence and is not shown.
+function isBookingTokenRefusal(err: unknown): boolean {
+  return (err as { response?: { status?: number } })?.response?.status === 403
+}
 
 // Identity of the contact details as typed, for comparing attempts. Email is
 // case-insensitive; surrounding whitespace is not a correction.
@@ -312,14 +328,21 @@ async function handleConfirm(
   }
 
   submitting.value = true
+  // Set once the customer is settled, so a 403 is read as a refused token only
+  // when it answered the appointment POST for a record this page created.
+  let bookingForCreatedCustomer = false
   try {
     // 1. Reuse the logged-in customer's record when available; otherwise create one.
+    //    A client booking for their own linked record needs no booking token;
+    //    a record this page created books with the token issued for it.
     let customerId: number
+    let bookingToken: string | null = null
     const key = contactKey(payload)
     if (existingCustomerId.value !== null) {
       customerId = existingCustomerId.value
     } else if (createdCustomer && createdCustomer.contactKey === key) {
       customerId = createdCustomer.id
+      bookingToken = createdCustomer.bookingToken
     } else {
       const customer = await api.customers.create({
         name: payload.name,
@@ -327,6 +350,7 @@ async function handleConfirm(
         phoneNumber: payload.phone,
       })
       customerId = customer.id
+      bookingToken = customer.bookingToken ?? null
       // Remember it. The appointment POST below can still fail — most commonly
       // a 409 when someone takes the slot first — and the customer record has
       // already been written by then. Without this, every retry created
@@ -340,8 +364,12 @@ async function handleConfirm(
       // the confirmation and reminders went to the address the customer had
       // just fixed. A visitor cannot edit a customer record, so changed
       // details get a fresh one.
-      createdCustomer = { id: customer.id, contactKey: key }
+      createdCustomer = { id: customer.id, contactKey: key, bookingToken }
     }
+
+    // Sent only when there is one: the linked-record and staff cases have none.
+    const proof = bookingToken ? { bookingToken } : {}
+    bookingForCreatedCustomer = existingCustomerId.value === null
 
     // 2. Build the ISO scheduledFor string from the selected date + time.
     const scheduledFor = `${selectedDate.value}T${selectedTime.value}:00`
@@ -359,6 +387,7 @@ async function handleConfirm(
         serviceId: selectedService.value.id,
         scheduledFor,
         repeatWeeks: payload.repeatWeeks,
+        ...proof,
       })
       // Every week conflicted: nothing was booked. Sending the user to the
       // success page anyway showed "Appointment #0" (the `?? 0` stringified to
@@ -378,6 +407,7 @@ async function handleConfirm(
         serviceId: selectedService.value.id,
         scheduledFor,
         status: AppointmentStatus.Scheduled,
+        ...proof,
       })
       firstAppointmentId = appointment.id
     }
@@ -401,7 +431,16 @@ async function handleConfirm(
       },
     })
   } catch (err: unknown) {
-    toast.error(apiErrorMessage(err, t('booking.bookingFailed')))
+    if (bookingForCreatedCustomer && isBookingTokenRefusal(err)) {
+      // The API no longer accepts the token this page holds for the record —
+      // most likely it expired while the visitor sat on a failed attempt.
+      // Forget the record, so the next Confirm creates a fresh one and gets a
+      // fresh token; reusing it would only be refused again, every time.
+      createdCustomer = null
+      toast.error(t('booking.contactDetailsNotConfirmed'))
+    } else {
+      toast.error(apiErrorMessage(err, t('booking.bookingFailed')))
+    }
   } finally {
     submitting.value = false
   }
