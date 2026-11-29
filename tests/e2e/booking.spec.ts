@@ -109,21 +109,20 @@ test.describe('booking — closed day handling', () => {
     const nextSunday = new Date()
     const daysUntilSunday = (7 - nextSunday.getDay()) % 7 || 7
     nextSunday.setDate(nextSunday.getDate() + daysUntilSunday)
-    const isoDate = nextSunday.toISOString().slice(0, 10)
-    await page.fill('#booking-date', isoDate)
+    // The local calendar date; toISOString() would give the UTC one.
+    const pad = (n: number) => String(n).padStart(2, '0')
+    await page.fill('#booking-date', `${nextSunday.getFullYear()}-${pad(nextSunday.getMonth() + 1)}-${pad(nextSunday.getDate())}`)
 
-    // Allow schedule fetch to complete.
-    await page.waitForTimeout(2_000)
-
-    // Either the closed message appears or time slots appear — both are valid.
+    // Either the closed message or time slots must show once the schedule
+    // has loaded; both are valid. Waited for, not slept on: a fixed 2 s was
+    // too short right after the API restarted, and the test failed with the
+    // page still loading.
     const closedMsg = page.getByText(/closed on this day/i)
     const slots = page.locator('button.font-mono')
-
-    const closedVisible = await closedMsg.isVisible()
-    const slotsCount = await slots.count()
-
-    // At least one outcome must be visible after the schedule loads.
-    expect(closedVisible || slotsCount > 0).toBe(true)
+    await expect.poll(
+      async () => (await closedMsg.isVisible()) || (await slots.count()) > 0,
+      { timeout: 15_000, message: 'neither the closed message nor any slot appeared' },
+    ).toBe(true)
   })
 })
 
