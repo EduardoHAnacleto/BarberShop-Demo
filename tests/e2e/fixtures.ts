@@ -427,7 +427,13 @@ export const test = base.extend<AppFixtures, WorkerFixtures>({
   page: async ({ page }, use) => {
     const goto = page.goto.bind(page)
     page.goto = async (url, options) => {
-      const response = await goto(url, options)
+      // DOMContentLoaded, not load, unless a test asks otherwise: the
+      // hydration wait below is what says the app is ready. `load` also waits
+      // for third-party iframes. The Google Maps embed on the public pages
+      // held it for over 30 s whenever Google was slow from this machine, and
+      // /book/success timed out fully rendered. The suite tests this app, not
+      // the network to Google.
+      const response = await goto(url, { waitUntil: 'domcontentloaded', ...options })
       if (response?.headers()['content-type']?.includes('text/html')) {
         await waitForHydration(page)
       }
