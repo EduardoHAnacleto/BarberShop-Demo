@@ -260,6 +260,61 @@ test.describe('booking — the slot must still be in the future', () => {
   })
 })
 
+test.describe('booking — only for a customer this visit created', () => {
+  test('an anonymous booking for a customer the caller did not create is refused, and nothing is booked', async ({ api, request }) => {
+    // The public /book flow lets a visitor book without an account, so
+    // POST /api/appointments is open to anonymous callers. That meant anyone
+    // could book any existing customer just by sending their id — and every
+    // booking mails that customer a confirmation and reminders. The caller now
+    // has to send back the token the API issued when it created the customer;
+    // one created by an admin came with none, so nobody else can have it.
+    const customer = await api.customer()
+    // Day 2 at 11:00: an hour no other case in this file books into.
+    const when = slot(2, '11:00')
+    const date = when.slice(0, 10)
+
+    // The slot is free, so a refusal can only be about who is asking.
+    const grid = await request.get(
+      `${API_URL}/api/workers/1/availability?date=${date}&serviceId=1`,
+      { headers: api.authHeaders() },
+    )
+    const { slots } = await grid.json() as { slots: string[] }
+    expect(slots, `${when} must be free for worker 1 before the test`).toContain('11:00')
+
+    // No Authorization header: the bare request fixture carries none, unlike
+    // the api fixture's calls.
+    const res = await request.post(`${API_URL}/api/appointments`, {
+      data: { customerId: customer.id, workerId: 1, serviceId: 1, scheduledFor: when, status: 0 },
+    })
+    const status = res.status()
+    const body = await res.text()
+
+    // What worker 1 holds at that time now, read as admin. Cancelled (3) and
+    // deleted (4) rows do not occupy the slot.
+    const day = await request.get(`${API_URL}/api/appointments/range`, {
+      params: { dateStart: `${date}T00:00:00`, dateEnd: `${date}T23:59:59` },
+      headers: api.authHeaders(),
+    })
+    expect(day.status(), 'GET /api/appointments/range').toBe(200)
+    const rows = await day.json() as Array<{ id: number; workerId: number; scheduledFor: string; status: number }>
+    const active = rows.filter((r) =>
+      r.workerId === 1 && r.scheduledFor.startsWith(when) && r.status !== 3 && r.status !== 4)
+
+    // A booking the refusal should have prevented is removed before the
+    // assertions, so a failure here does not leave the slot taken for the
+    // next run. Nothing registered it for teardown: it was not made through
+    // the api fixture.
+    if (status === 201) {
+      const { id } = JSON.parse(body) as { id: number }
+      await request.delete(`${API_URL}/api/appointments/${id}`, { headers: api.authHeaders() })
+    }
+
+    expect(status, `anonymous booking for customer ${customer.id}: ${status} ${body}`).toBe(403)
+    expect(body).toMatch(/customer details entered in this visit/i)
+    expect(active, `active appointments for worker 1 at ${when}`).toEqual([])
+  })
+})
+
 test.describe('rescheduling', () => {
   test('moving an appointment onto an occupied slot is refused', async ({ api }) => {
     const taken = slot(2, '10:00')
