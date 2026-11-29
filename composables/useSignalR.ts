@@ -62,6 +62,11 @@ const retryTimers = new Map<HubName, ReturnType<typeof setTimeout>>()
 // How long to wait before retrying a hub that failed to connect.
 const RETRY_DELAY_MS = 15_000
 
+// Connections closed on purpose, by disconnect(). Their close is not a drop,
+// so it must not schedule a retry. A WeakSet, so a stopped connection is not
+// kept alive by being remembered here.
+const stoppedOnPurpose = new WeakSet<HubConnection>()
+
 // Stores all registered callbacks keyed by "{hub}:{event}" so they can be
 // cleaned up individually when a caller unsubscribes.
 const listeners = new Map<string, Set<() => void>>()
@@ -136,9 +141,17 @@ export function useSignalR() {
       // back a permanently Disconnected socket. Previously the entry stayed in
       // the map forever: once the retry schedule ran out, real-time was dead
       // for the rest of the session and only a full reload recovered it.
-      connections.delete(hub)
+      //
+      // Only this connection's own entry, though. The close arrives after the
+      // close handshake, and by then a page may already have connected the
+      // hub again: deleting by hub name evicted that newer connection. It kept
+      // running where disconnect() could no longer reach it, a retry built a
+      // third one beside it, and every push was delivered twice.
+      if (connections.get(hub) === conn) connections.delete(hub)
       refreshConnectedState()
-      scheduleRetry(hub)
+      // A close we asked for is not a drop. Retrying it after logout opened
+      // an anonymous socket 15 s later for the listeners still registered.
+      if (!stoppedOnPurpose.has(conn)) scheduleRetry(hub)
     })
 
     return conn
@@ -154,17 +167,24 @@ export function useSignalR() {
     return match?.[1] ? decodeURIComponent(match[1]) : ''
   }
 
+  // Whether any page is still listening to this hub.
+  function hasListeners(hub: HubName): boolean {
+    return [...listeners.entries()].some(
+      ([key, set]) => key.startsWith(`${hub}:`) && set.size > 0,
+    )
+  }
+
   // Queues one delayed reconnect attempt for a hub that still has listeners.
   function scheduleRetry(hub: HubName): void {
     if (retryTimers.has(hub)) return
 
-    const stillWanted = [...listeners.entries()].some(
-      ([key, set]) => key.startsWith(`${hub}:`) && set.size > 0,
-    )
-    if (!stillWanted) return
+    if (!hasListeners(hub)) return
 
     const timer = setTimeout(() => {
       retryTimers.delete(hub)
+      // Checked again when the timer fires, not only when it was set: the
+      // page may have unsubscribed, or the user signed out, in the meantime.
+      if (!hasListeners(hub)) return
       connect(hub).catch(() => {
         // Still down. onclose (or the catch in connect) queues the next try.
         scheduleRetry(hub)
@@ -195,7 +215,8 @@ export function useSignalR() {
       try {
         await conn.start()
       } catch (err) {
-        connections.delete(hub)
+        // Its own entry only, as in onclose.
+        if (connections.get(hub) === conn) connections.delete(hub)
         throw err
       } finally {
         refreshConnectedState()
@@ -227,6 +248,7 @@ export function useSignalR() {
     // silently subscribed to nothing.
     connections.delete(hub)
     refreshConnectedState()
+    stoppedOnPurpose.add(conn)
 
     try {
       await conn.stop()
@@ -238,6 +260,12 @@ export function useSignalR() {
   // Stops all active hub connections. Called in onUnmounted of the admin layout
   // and on logout, so sockets authenticated with a revoked token do not linger.
   async function disconnectAll(): Promise<void> {
+    // Pending retries too. Walking the connection map alone missed them: a hub
+    // waiting to retry has no entry in it, so its timer fired after logout.
+    for (const [hub, timer] of retryTimers) {
+      clearTimeout(timer)
+      retryTimers.delete(hub)
+    }
     await Promise.all([...connections.keys()].map(disconnect))
   }
 

@@ -43,8 +43,12 @@ function makeConn(): FakeConn {
           rejectStart = rej
         }),
     ),
+    // Like the real client: stop() ends in the onclose callbacks
+    // (HubConnection._completeClose). A stop that never fired onclose hid the
+    // bug where a late close evicted a newer connection.
     stop: vi.fn(async () => {
       conn.state = HubConnectionState.Disconnected
+      closeHandler()
     }),
     on: vi.fn(),
     onclose: vi.fn((cb: () => void) => {
@@ -235,6 +239,77 @@ describe('disconnect()', () => {
     built[1]!.settleStart()
     await Promise.all([stopping, reconnect])
   })
+
+  it('does not let a late close evict the connection that replaced it', async () => {
+    const signalr = await freshUseSignalR()
+    const first = signalr.connect('appointments')
+    built[0]!.settleStart()
+    await first
+
+    // The first connection's close lands after a second one is already up:
+    // a page left (disconnect) and the next page connected the same hub.
+    let finishStop: () => void = () => {}
+    built[0]!.stop.mockImplementationOnce(() => new Promise<void>((res) => {
+      finishStop = () => {
+        built[0]!.fireClose()
+        res()
+      }
+    }))
+    const stopping = signalr.disconnect('appointments')
+    const second = signalr.connect('appointments')
+    built[1]!.settleStart()
+    await second
+
+    finishStop()
+    await stopping
+
+    // The second connection must still be the hub's: connecting again builds
+    // nothing new. The late close used to delete it by hub name, so this built
+    // a third connection while the second ran on, unreachable.
+    await signalr.connect('appointments')
+    expect(built).toHaveLength(2)
+  })
+})
+
+describe('reconnecting', () => {
+  it('does not reconnect a hub that was stopped on purpose', async () => {
+    vi.useFakeTimers()
+    try {
+      const signalr = await freshUseSignalR()
+      // A page is still listening, as on /worker when the barber signs out.
+      signalr.on('appointments', 'AppointmentsChanged', () => {})
+      built[0]!.settleStart()
+      await vi.advanceTimersByTimeAsync(0)
+
+      await signalr.disconnectAll()
+      await vi.advanceTimersByTimeAsync(60_000)
+
+      // Before, the close from disconnectAll() scheduled a retry, and 15 s
+      // later a fresh, anonymous socket opened for the leftover listener.
+      expect(built).toHaveLength(1)
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('retries a hub that dropped while a page still listens', async () => {
+    vi.useFakeTimers()
+    try {
+      const signalr = await freshUseSignalR()
+      signalr.on('appointments', 'AppointmentsChanged', () => {})
+      built[0]!.settleStart()
+      await vi.advanceTimersByTimeAsync(0)
+
+      built[0]!.fireClose()
+      await vi.advanceTimersByTimeAsync(15_000)
+
+      expect(built).toHaveLength(2)
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe('on()', () => {
@@ -243,12 +318,20 @@ describe('on()', () => {
 
     // on() fires connect() without awaiting it. Before the .catch(), a failed
     // handshake became an unhandled rejection and the hub stayed dead silently.
-    const unsubscribe = signalr.on('appointments', 'AppointmentsChanged', () => {})
-    built[0]!.failStart(new Error('offline'))
+    vi.useFakeTimers()
+    try {
+      const unsubscribe = signalr.on('appointments', 'AppointmentsChanged', () => {})
+      built[0]!.failStart(new Error('offline'))
 
-    await expect(Promise.resolve()).resolves.toBeUndefined()
-    expect(typeof unsubscribe).toBe('function')
-    unsubscribe()
+      // Not left dead either: with the page still listening, a retry builds a
+      // new connection. (An unhandled rejection would fail this run outright.)
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(built).toHaveLength(2)
+      unsubscribe()
+    }
+    finally {
+      vi.useRealTimers()
+    }
   })
 
   it('unsubscribing removes the callback', async () => {
