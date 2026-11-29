@@ -118,6 +118,26 @@ jobs:
         if: failure()
         with: { name: playwright-report, path: playwright-report/ }
 
+  # Budgets live in .lighthouserc.json, which cannot carry comments, so the
+  # reasoning for the performance floor is kept here.
+  #
+  # Performance is gated at 0.70, not 0.90. 0.90 was set when the pipeline was
+  # first written and never ran; once it did, the app measured 0.72 on / and
+  # 0.69 on /book. After the work that followed (Chart.js, a duplicated
+  # Tailwind stylesheet and the Sentry SDK all moved off the entry chunk),
+  # CI measures 0.77 and 0.74, the same to the hundredth on a rerun.
+  #
+  # The rest of the gap is the framework itself. The same page with no
+  # JavaScript scores 0.99-1.00; what separates it from 0.77 is the JS needed
+  # to hydrate (Vue, Nuxt, router, i18n), which Lighthouse's simulated slow
+  # 4G charges as render-blocking. Reaching 0.90 would take not hydrating the
+  # public pages up front, an architectural change, not a tuning one.
+  #
+  # So 0.70 is a regression floor, 0.04 under the slowest page: room for the
+  # spread between runner machines, so it does not flap. It fails if the
+  # entry chunk takes back what was moved out of it (/book was 0.69 before).
+  # It does not catch a single small regression: Chart.js back in the entry
+  # chunk alone costs about 0.03 and would pass. Raise it as the scores rise.
   lighthouse:
     runs-on: ubuntu-latest
     needs: build
