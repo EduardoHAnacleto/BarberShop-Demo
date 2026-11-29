@@ -1,5 +1,6 @@
 // Unit tests for stores/users.ts.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { NOT_A_LIST_MESSAGE } from '~/utils/expectList'
 import { setActivePinia, createPinia } from 'pinia'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
 import { UserRole } from '~/types'
@@ -60,6 +61,16 @@ beforeEach(() => {
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 describe('users store — fetchAll()', () => {
+  it('reports a 200 that is not a list as an error instead of an empty table', async () => {
+    mockApiAll.mockResolvedValueOnce('<html>Access denied</html>')
+
+    const store = useUsersStore()
+    await store.fetchAll()
+
+    expect(store.error).toBe(NOT_A_LIST_MESSAGE)
+    expect(store.items).toEqual([])
+  })
+
   it('populates items and clears loading on success', async () => {
     mockApiAll.mockResolvedValueOnce([makeUser({ id: 1 }), makeUser({ id: 2 })])
 

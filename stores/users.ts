@@ -28,8 +28,8 @@ export const useUsersStore = defineStore('users', () => {
     loading.value = true
     error.value = null
     try {
-      const result = await api.users.all()
-      items.value = Array.isArray(result) ? result : []
+      // Not a list means not data, whatever the status: see expectList.
+      items.value = expectList(await api.users.all())
     } catch (e: unknown) {
       error.value = (e as Error).message
     } finally {

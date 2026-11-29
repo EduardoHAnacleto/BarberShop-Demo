@@ -1,6 +1,7 @@
 // Unit tests for stores/appointments.ts.
 // Mocks useApi, useToast, and useSignalR to isolate store logic.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { NOT_A_LIST_MESSAGE } from '~/utils/expectList'
 import { setActivePinia, createPinia } from 'pinia'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
 import { AppointmentStatus } from '~/types'
@@ -109,6 +110,39 @@ describe('appointments store — fetchAll()', () => {
     expect(store.error).toBe('Network error')
     expect(store.loading).toBe(false)
     expect(store.items).toEqual([])
+  })
+
+  it('reports a 200 that is not a list as an error, keeping the rows it had', async () => {
+    // A WAF or CDN challenge page can answer 200 with HTML. Taken as data it
+    // either crashed the page or, coerced to [], emptied the table silently.
+    const rows = [makeAppointment({ id: 1 })]
+    mockApiAll.mockResolvedValueOnce(rows)
+    const store = useAppointmentsStore()
+    await store.fetchAll()
+
+    mockApiAll.mockResolvedValueOnce('<html>Checking your browser…</html>')
+    await store.fetchAll()
+
+    expect(store.error).toBe(NOT_A_LIST_MESSAGE)
+    expect(store.items).toEqual(rows)
+    expect(store.loading).toBe(false)
+  })
+
+  it('lets only the newest of two overlapping fetches write', async () => {
+    // Refetched on every hub push, so fetches overlap; the older one used to
+    // land last and overwrite the newer data.
+    let releaseOld: (rows: unknown) => void = () => {}
+    mockApiAll.mockImplementationOnce(() => new Promise((res) => { releaseOld = res }))
+    mockApiAll.mockResolvedValueOnce([makeAppointment({ id: 2 })])
+
+    const store = useAppointmentsStore()
+    const older = store.fetchAll()
+    await store.fetchAll()
+    releaseOld([makeAppointment({ id: 1 })])
+    await older
+
+    expect(store.items.map((a) => a.id)).toEqual([2])
+    expect(store.loading).toBe(false)
   })
 })
 

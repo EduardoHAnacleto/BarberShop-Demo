@@ -61,11 +61,8 @@ export function useResourceCrud<T extends { id: number }, TBody = Partial<T>>(
     try {
       const data = await opts.api.all()
       if (seq !== requestSeq) return
-      // A gateway or WAF can answer 200 with an error envelope. Assigning that
-      // to `items` made the first computed to run throw
-      // "items.value.filter is not a function", taking down the whole page
-      // render instead of showing an error state. Only users.ts guarded this.
-      items.value = Array.isArray(data) ? data : []
+      // Not a list means not data, whatever the status: see expectList.
+      items.value = expectList(data)
     } catch (e: unknown) {
       if (seq !== requestSeq) return
       error.value = (e as Error).message

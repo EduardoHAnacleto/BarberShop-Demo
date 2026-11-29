@@ -24,16 +24,27 @@ export const useAppointmentsStore = defineStore('appointments', () => {
 
   // ── Fetch actions ──────────────────────────────────────────────────────────
 
+  // Each fetchAll takes a ticket; only the newest one may write. This list is
+  // refetched on every push from the appointments hub, the busiest one, so two
+  // fetches overlap often, and the slower, older response used to land last
+  // and overwrite the newer one, along with its loading flag.
+  let requestSeq = 0
+
   // Loads every appointment from the API, replacing the local list.
   async function fetchAll(): Promise<void> {
+    const seq = ++requestSeq
     loading.value = true
     error.value = null
     try {
-      items.value = await api.appointments.all()
+      // Not a list means not data, whatever the status: see expectList.
+      const data = expectList<Appointment>(await api.appointments.all())
+      if (seq !== requestSeq) return
+      items.value = data
     } catch (e: unknown) {
+      if (seq !== requestSeq) return
       error.value = (e as Error).message
     } finally {
-      loading.value = false
+      if (seq === requestSeq) loading.value = false
     }
   }
 
