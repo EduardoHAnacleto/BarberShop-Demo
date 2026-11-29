@@ -246,6 +246,23 @@ describe('response interceptor', () => {
     expect(mockNavigateTo).toHaveBeenCalledWith('/login?redirect=%2Fadmin%2Freviews')
   })
 
+  it('signs the app out too, not only the cookie, on 401', async () => {
+    // Clearing only the cookie left useState('auth') holding the revoked
+    // token. isLoggedIn stayed true, so /login bounced the visitor straight
+    // back, the admin middleware let them in, and every request 401'd again.
+    setTokenCookie('revoked-token')
+    useState('auth').value = { token: 'revoked-token', email: 'a@b.c', role: 'Admin', userId: '1' }
+    server.use(
+      http.get('http://localhost:8080/api/working-hours/schedule', () =>
+        HttpResponse.json(null, { status: 401 }),
+      ),
+    )
+
+    await api.schedule.getSchedule().catch(() => null)
+
+    expect(useState<{ token: string | null }>('auth').value.token).toBeNull()
+  })
+
   it('leaves a newly issued token alone when a stale request 401s', async () => {
     // A request in flight when the user signs out — or when a second person
     // signs in on a shared device — comes back 401 carrying the *old* token.

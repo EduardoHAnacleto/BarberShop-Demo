@@ -99,7 +99,10 @@ function createAxiosInstance(baseURL: string, serverToken?: string | null): Axio
         return Promise.reject(error)
       }
 
+      // The cookie and the in-memory state together: clearing only the cookie
+      // left the app believing it was signed in. See clearAuthState.
       useCookie('bs_token').value = null
+      clearAuthState()
 
       if (!_redirectingToLogin) {
         _redirectingToLogin = true

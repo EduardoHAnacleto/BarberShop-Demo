@@ -4,6 +4,7 @@
 import { jwtDecode } from 'jwt-decode'
 import type { AuthResponse } from '~/types'
 import { markGoogleSignOut } from '~/utils/googleSignIn'
+import { emptyAuthState, type AuthState } from '~/composables/authState'
 
 // .NET's default JwtSecurityTokenHandler emits role under the long Microsoft
 // claim URI rather than the short "role" key. We accept either so the same
@@ -19,22 +20,9 @@ interface JwtPayload {
   exp: number
 }
 
-// Reactive auth state shared across all composable calls via useState.
-interface AuthState {
-  token: string | null
-  email: string | null
-  role: string | null
-  userId: string | null
-}
-
 export function useAuth() {
   // Global state — one instance per Nuxt app, shared across all components.
-  const state = useState<AuthState>('auth', () => ({
-    token: null,
-    email: null,
-    role: null,
-    userId: null,
-  }))
+  const state = useState<AuthState>('auth', emptyAuthState)
 
   // The JWT stays valid until the user logs out or their credentials change
   // (server-side SecurityStamp revocation), so the cookie only controls how
@@ -63,7 +51,7 @@ export function useAuth() {
   // tokens that are unusable on arrival, where there is no session to end and
   // no reason to interrupt whatever page the visitor is on.
   function _clearSession(): void {
-    state.value = { token: null, email: null, role: null, userId: null }
+    state.value = emptyAuthState()
     tokenCookie().value = null
   }
 
@@ -196,7 +184,7 @@ export function useAuth() {
       })
     }
 
-    state.value = { token: null, email: null, role: null, userId: null }
+    state.value = emptyAuthState()
     tokenCookie().value = null
     if (import.meta.client) {
       // Direct when the SDK is in this document — after signing in on /login
