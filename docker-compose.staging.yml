@@ -53,7 +53,7 @@ services:
           IF NOT EXISTS (SELECT name FROM sys.databases WHERE name = 'barbershop')
             CREATE DATABASE barbershop;
         "
-        /opt/mssql-tools18/bin/sqlcmd -S sqlserver -U sa -P "${SA_PASSWORD:?SA_PASSWORD is required - copy .env.example to .env and set it}" -d barbershop -C -l 30 -i /dev/stdin << 'ENDSQL'
+        /opt/mssql-tools18/bin/sqlcmd -S sqlserver -U sa -P "${SA_PASSWORD:?SA_PASSWORD is required - copy .env.example to .env and set it}" -d barbershop -C -b -l 30 -i /dev/stdin << 'ENDSQL'
           IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[Services]') AND type = 'U')
           BEGIN
             CREATE TABLE [dbo].[Services] ([ServiceId] INT NOT NULL IDENTITY(1,1), [ServiceName] NVARCHAR(100) NOT NULL, [ServiceDescription] NVARCHAR(500) NOT NULL DEFAULT '', [ServiceDuration] INT NOT NULL, [ServicePrice] DECIMAL(10,2) NOT NULL, [CreatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE(), [LastUpdatedAt] DATETIME2 NULL, CONSTRAINT [PK_Services] PRIMARY KEY ([ServiceId]));
@@ -64,7 +64,7 @@ services:
           END
           IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[Workers]') AND type = 'U')
           BEGIN
-            CREATE TABLE [dbo].[Workers] ([WorkerId] INT NOT NULL IDENTITY(1,1), [WorkerName] NVARCHAR(100) NOT NULL, [WorkerDateOfBirth] DATETIME2 NOT NULL, [WorkerAddress] NVARCHAR(200) NOT NULL DEFAULT '', [WorkerPosition] NVARCHAR(100) NOT NULL DEFAULT '', [WorkerPhoneNumber] NVARCHAR(20) NOT NULL DEFAULT '', [WorkerWagePerHour] DECIMAL(10,2) NOT NULL, [Email] NVARCHAR(200) NOT NULL DEFAULT '', [CreatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE(), [LastUpdatedAt] DATETIME2 NULL, CONSTRAINT [PK_Workers] PRIMARY KEY ([WorkerId]));
+            CREATE TABLE [dbo].[Workers] ([WorkerId] INT NOT NULL IDENTITY(1,1), [WorkerName] NVARCHAR(100) NOT NULL, [WorkerDateOfBirth] DATETIME2 NULL, [WorkerAddress] NVARCHAR(200) NOT NULL DEFAULT '', [WorkerPosition] NVARCHAR(100) NOT NULL DEFAULT '', [WorkerPhoneNumber] NVARCHAR(20) NOT NULL DEFAULT '', [WorkerWagePerHour] DECIMAL(10,2) NOT NULL, [Email] NVARCHAR(200) NOT NULL DEFAULT '', [CreatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE(), [LastUpdatedAt] DATETIME2 NULL, CONSTRAINT [PK_Workers] PRIMARY KEY ([WorkerId]));
           END
           IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[WorkersService]') AND type = 'U')
           BEGIN
@@ -102,6 +102,25 @@ services:
           BEGIN
             ALTER TABLE [dbo].[Appointments] ADD [AppointmentReminder1hSentAt] DATETIME2 NULL;
           END
+          -- The price charged, stored on the booking (see database/schema.sql
+          -- in the API repository). This copy never had the column, so the
+          -- current API failed on every query that reads a booking. The
+          -- UPDATE goes through EXEC: this script is one batch, compiled as a
+          -- unit, and a plain UPDATE naming the column fails before the ALTER
+          -- that adds it has run.
+          IF COL_LENGTH('dbo.Appointments', 'AppointmentServicePrice') IS NULL
+          BEGIN
+            ALTER TABLE [dbo].[Appointments] ADD [AppointmentServicePrice] DECIMAL(10,2) NOT NULL CONSTRAINT [DF_Appointments_ServicePrice] DEFAULT (0);
+            EXEC('UPDATE a SET a.[AppointmentServicePrice] = s.[ServicePrice] FROM [dbo].[Appointments] a INNER JOIN [dbo].[Services] s ON s.[ServiceId] = a.[AppointmentServiceId];');
+          END
+          -- A date of birth never given is NULL, not 0001-01-01: Customer
+          -- defaulted to DateTime.MinValue and the worker column could not
+          -- hold NULL, so both were listed as born in year 1.
+          IF EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID(N'[dbo].[Workers]') AND name = 'WorkerDateOfBirth' AND is_nullable = 0)
+          BEGIN
+            ALTER TABLE [dbo].[Workers] ALTER COLUMN [WorkerDateOfBirth] DATETIME2 NULL;
+          END
+          EXEC('UPDATE [dbo].[Workers] SET [WorkerDateOfBirth] = NULL WHERE [WorkerDateOfBirth] = ''0001-01-01''; UPDATE [dbo].[Customers] SET [CustomerDateOfBirth] = NULL WHERE [CustomerDateOfBirth] = ''0001-01-01'';');
           IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[Reviews]') AND type = 'U')
           BEGIN
             CREATE TABLE [dbo].[Reviews] ([ReviewId] INT NOT NULL IDENTITY(1,1), [ReviewAppointmentId] INT NOT NULL, [ReviewCustomerId] INT NOT NULL, [ReviewWorkerId] INT NOT NULL, [ReviewRating] INT NOT NULL, [ReviewComment] NVARCHAR(1000) NOT NULL DEFAULT '', [CreatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE(), CONSTRAINT [PK_Reviews] PRIMARY KEY ([ReviewId]), CONSTRAINT [FK_Reviews_Appointments] FOREIGN KEY ([ReviewAppointmentId]) REFERENCES [dbo].[Appointments] ([AppointmentId]) ON DELETE CASCADE, CONSTRAINT [FK_Reviews_Customers] FOREIGN KEY ([ReviewCustomerId]) REFERENCES [dbo].[Customers] ([CustomerId]), CONSTRAINT [FK_Reviews_Workers] FOREIGN KEY ([ReviewWorkerId]) REFERENCES [dbo].[Workers] ([WorkerId]), CONSTRAINT [UQ_Reviews_AppointmentId] UNIQUE ([ReviewAppointmentId]));
@@ -125,6 +144,23 @@ services:
           IF NOT EXISTS (SELECT 1 FROM [dbo].[BusinessSchedules])
           BEGIN
             INSERT INTO [dbo].[BusinessSchedules] ([DayOfWeek],[IsOpen],[OpenTime],[CloseTime],[BreakStart],[BreakEnd]) VALUES (0,0,NULL,NULL,NULL,NULL),(1,1,'09:00','18:00','12:00','13:00'),(2,1,'09:00','18:00','12:00','13:00'),(3,1,'09:00','18:00','12:00','13:00'),(4,1,'09:00','18:00','12:00','13:00'),(5,1,'09:00','18:00','12:00','13:00'),(6,1,'10:30','16:00',NULL,NULL);
+          END
+          -- One active booking per worker per start time: the backstop under
+          -- the per-worker lock the API takes (see database/schema.sql).
+          -- Filtered to live statuses, so a cancelled booking releases the
+          -- slot; a filtered index needs QUOTED_IDENTIFIER ON. Existing
+          -- duplicates would make the CREATE fail, so they stop the script
+          -- with a message instead; which booking keeps the slot is the
+          -- shop's decision.
+          SET QUOTED_IDENTIFIER ON;
+          IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'UX_Appointments_Worker_ScheduledFor_Active')
+            AND EXISTS (SELECT 1 FROM [dbo].[Appointments] WHERE [AppointmentStatus] IN (0,1) GROUP BY [AppointmentWorkerId],[AppointmentScheduledFor] HAVING COUNT(*) > 1)
+          BEGIN
+            RAISERROR('Active appointments share a worker and start time, so the double-booking index cannot be created. Cancel all but one of each pair and restart.', 16, 1);
+          END
+          IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'UX_Appointments_Worker_ScheduledFor_Active')
+          BEGIN
+            CREATE UNIQUE INDEX [UX_Appointments_Worker_ScheduledFor_Active] ON [dbo].[Appointments] ([AppointmentWorkerId],[AppointmentScheduledFor]) WHERE [AppointmentStatus] IN (0,1);
           END
           IF NOT EXISTS (SELECT 1 FROM [dbo].[Users] WHERE [UserEmail] = 'admin@barbershop.com')
           BEGIN
