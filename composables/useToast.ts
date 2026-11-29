@@ -21,6 +21,18 @@ function toastId(): string {
   return uuid ?? `toast-${Date.now()}-${++_fallbackSeq}`
 }
 
+// Pending auto-dismissals, keyed by toast id, so a manual remove() can cancel
+// them.
+//
+// Module-level on purpose: the toast that ToastContainer dismisses was almost
+// always added by some other component's useToast(), and each call used to get
+// a map of its own — so the container's remove() looked in an empty map and
+// the timer it should have cancelled ran on regardless. Unlike the toast list
+// below this holds no user data, and it is only ever written in the browser
+// (add() returns early on the server), so sharing it cannot leak anything
+// between visitors.
+const timers = new Map<string, ReturnType<typeof setTimeout>>()
+
 export function useToast() {
   // Per-request on the server, shared singleton in the browser.
   //
@@ -32,9 +44,6 @@ export function useToast() {
   // someone added a toast.error() to a useAsyncData catch, one visitor's error
   // message would have been delivered in another visitor's payload.
   const toasts = useState<Toast[]>('toasts', () => [])
-
-  // Timers for pending auto-dismissals, so a manual remove() can cancel them.
-  const timers = new Map<string, ReturnType<typeof setTimeout>>()
 
   // Appends a new toast and schedules its auto-removal after `duration` ms.
   function add(toast: Omit<Toast, 'id'>): void {
