@@ -150,8 +150,12 @@ services:
   api:
     image: "${API_IMAGE:-eduardohanacleto/barbershop-full:1.0.0}"
     container_name: barbershop-staging-api
+    # Loopback only. The API trusts X-Forwarded-For from the private ranges
+    # (nginx's address is not fixed), so published on every interface it let
+    # any machine on the LAN forge that header and get a fresh auth
+    # rate-limit bucket per request. Tools on this host still reach it.
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     environment:
       - ASPNETCORE_ENVIRONMENT=Staging
       - ASPNETCORE_URLS=http://+:8080
