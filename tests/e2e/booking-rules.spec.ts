@@ -107,6 +107,62 @@ test.describe('booking — the slot must still be available', () => {
     expect(statuses).toEqual([201, 400])
   })
 
+  test('overlapping bookings sent at the same moment: exactly one wins, every round', async ({ api, request }) => {
+    // The race above is the easy one: two bookings for the same start time
+    // collide on the database's unique key, however the requests interleave.
+    // This is the race a key cannot see. A 60-minute booking at 10:00 and
+    // another at 10:30 have different keys; arriving together, both pass the
+    // overlap check before either is written, and both used to be accepted —
+    // a barber with two clients in the chair at 10:30. Only a lock on the
+    // barber's calendar closes it.
+    //
+    // Sixty minutes, so the two genuinely overlap whichever one wins. Looked up
+    // rather than assumed, because services.spec edits the seeded catalogue;
+    // created only when the shop has no such service.
+    const res = await request.get(`${API_URL}/api/services/all`, { headers: api.authHeaders() })
+    const services = await res.json() as Array<{ id: number; duration: number }>
+    const serviceId = services.find((s) => s.duration === 60)?.id
+      ?? (await api.service({ duration: 60 })).id
+
+    // One pair proves little: the window is a few milliseconds wide, so a
+    // single round can pass by luck. Eight rounds, each on a slot of its own.
+    // Every pair sits inside opening hours (09:00-18:00) and clear of the
+    // 12:00-13:00 closure, so a refusal can only mean the overlap rule — never
+    // the clock. Two rounds on one day are hours apart, because each round's
+    // winner stays booked until teardown and must not block the next round.
+    const rounds: Array<[day: number, hour: string]> = [
+      [0, '09'], [0, '14'], [1, '10'], [1, '15'], [2, '13'], [3, '09'], [3, '16'], [4, '14'],
+    ]
+
+    const outcomes: Array<{ round: string; statuses: number[] }> = []
+    for (const [i, [day, hour]] of rounds.entries()) {
+      const book = (customerId: number, minute: string) => () => api.tryBook({
+        customerId, workerId: 1, serviceId, scheduledFor: slot(day, `${hour}:${minute}`), status: 0,
+      })
+      const hourAtTheTop = book(1, '00')
+      const halfPast = book(2, '30')
+      // Alternated, so neither booking always leaves first: the guard must
+      // hold whichever request the server happens to reach first.
+      const [first, second] = i % 2 === 0
+        ? [hourAtTheTop, halfPast] as const
+        : [halfPast, hourAtTheTop] as const
+
+      // Both in flight before either resolves.
+      const [a, b] = await Promise.all([first(), second()])
+      outcomes.push({ round: `day ${day} ${hour}:00 + ${hour}:30`, statuses: [a.status(), b.status()] })
+    }
+
+    // Collected first and asserted together, so a failure names every round
+    // that went wrong rather than stopping at the first.
+    const wrong = outcomes.filter(({ statuses }) =>
+      statuses.filter((s) => s === 201).length !== 1
+      || statuses.filter((s) => s >= 400 && s < 500).length !== 1)
+    expect(
+      wrong,
+      `each round must create one booking and refuse the other; got ${JSON.stringify(outcomes)}`,
+    ).toEqual([])
+  })
+
   test('the same booking sent twice creates one appointment, not two', async ({ api, request }) => {
     // Idempotency as the product needs it: a double-clicked Confirm, or a
     // client retrying after a timeout, must not leave the barber with two
