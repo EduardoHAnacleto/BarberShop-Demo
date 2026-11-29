@@ -99,3 +99,15 @@ describe('googleCalendarUrl()', () => {
     expect(googleCalendarUrl({ ...event, start: 'nope' })).toBeNull()
   })
 })
+
+describe('buildIcs() — text escaping', () => {
+  it('keeps a carriage return from starting a property of its own', () => {
+    // The service and worker names reach the .ics from the query string. A
+    // bare CR used to pass unescaped and break the line, so a crafted link
+    // could add properties (an alarm, an attendee) to the downloaded event.
+    const ics = buildIcs({ ...event, description: 'with Jo\rATTENDEE:mailto:x@evil.test' })!
+    const lines = ics.split(/\r\n|\r|\n/)
+    expect(lines.some((l) => l.startsWith('ATTENDEE'))).toBe(false)
+    expect(ics).toContain('with Jo\\nATTENDEE:mailto:x@evil.test')
+  })
+})

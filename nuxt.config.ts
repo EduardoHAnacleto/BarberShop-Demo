@@ -362,10 +362,15 @@ export default defineNuxtConfig({
         // caching authenticated documents on a shared machine is the kind of
         // thing that only looks harmless until it isn't, and nothing offline
         // works there anyway without the API.
+        //
+        // With their locale prefixes too: /pt-BR/admin and /en/my are the same
+        // portals, and the routeRules above already list them, but this test
+        // used to match only the bare paths. And never /reset-password: its URL
+        // carries the one-time token, which would sit in the cache as a key.
         {
           urlPattern: ({ request, url }) =>
             request.mode === 'navigate'
-            && !/^\/(admin|worker|my)(\/|$)/.test(url.pathname),
+            && !/^\/(?:(?:pt-BR|en)\/)?(?:admin|worker|my|reset-password)(?:\/|$)/.test(url.pathname),
           handler: 'NetworkFirst',
           options: {
             cacheName: 'pages',

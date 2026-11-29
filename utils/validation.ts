@@ -24,6 +24,12 @@ export const MIN_PASSWORD_LENGTH = 8
  */
 export function safeRedirect(raw: unknown, fallback: string): string {
   const value = typeof raw === 'string' ? raw : ''
+  // Control characters and backslashes anywhere, not only right after the
+  // first slash. Browsers delete tabs and newlines from a URL before parsing
+  // it, so "/\t/evil.com" passed the check below and then became
+  // "//evil.com", a link to another site.
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001F\u007F\\]/.test(value)) return fallback
   if (!/^\/(?![/\\])/.test(value)) return fallback
   return value
 }

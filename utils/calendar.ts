@@ -32,7 +32,10 @@ function escapeText(value: string): string {
     .replace(/\\/g, '\\\\')
     .replace(/;/g, '\\;')
     .replace(/,/g, '\\,')
-    .replace(/\n/g, '\\n')
+    // Every line break, a bare CR included. Escaping only \n let a CR through,
+    // and service and worker names come from the query string: a CR there
+    // started a new line in the .ics and could inject properties of its own.
+    .replace(/\r\n|\r|\n/g, '\\n')
 }
 
 // Returns [startUtc, endUtc] as basic-format strings for the event window,
