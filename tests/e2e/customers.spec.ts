@@ -5,7 +5,7 @@
 // data other specs then expected to find — and the edit test renamed whoever
 // happened to sort first, so running the suite twice did not do the same
 // thing twice.
-import { test, expect, uniqueSuffix } from './fixtures'
+import { test, expect, uniqueSuffix, API_URL } from './fixtures'
 
 test.beforeEach(async ({ adminPage }) => {
   await adminPage.goto('/admin/customers')
@@ -63,6 +63,26 @@ test.describe('customers page', () => {
     await expect(rowFor(adminPage, newName)).toBeVisible()
     await showOnly(adminPage, customer.name)
     await expect(rowFor(adminPage, customer.name)).toHaveCount(0)
+  })
+
+  test('clearing the date of birth clears it', async ({ adminPage, api, request }) => {
+    // The API reads an omitted date of birth as "leave it as it is", so the
+    // form has to send null to clear one. It used to omit the field when
+    // empty, which now would silently keep the old date.
+    const customer = await api.customer({ dateOfBirth: '1990-05-01' })
+    await adminPage.reload()
+
+    await showOnly(adminPage, customer.name)
+    await rowFor(adminPage, customer.name).getByRole('button', { name: 'Edit customer' }).click()
+    await expect(adminPage.locator('#customer-dob')).toHaveValue('1990-05-01')
+    await adminPage.fill('#customer-dob', '')
+    await adminPage.click('button:has-text("Save")')
+    await expect(adminPage.locator('.toast').filter({ hasText: /updated/i })).toBeVisible()
+
+    const saved = await (await request.get(`${API_URL}/api/customers/${customer.id}`, {
+      headers: api.authHeaders(),
+    })).json() as { dateOfBirth: string | null }
+    expect(saved.dateOfBirth).toBeNull()
   })
 
   test('deletes a customer via the trash icon', async ({ adminPage, api }) => {

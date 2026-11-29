@@ -35,7 +35,7 @@ export enum ClosureType {
 export interface Customer {
   id: number
   name: string
-  dateOfBirth?: string
+  dateOfBirth?: string | null
   email: string
   phoneNumber: string
 }

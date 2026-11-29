@@ -96,10 +96,12 @@ const {
     dateOfBirth: c.dateOfBirth?.slice(0, 10) ?? '',
   }),
   persist: (row, draft) => {
-    // Empty-string dates break the .NET DateTime deserializer with a 400, so
-    // omit dateOfBirth entirely when the user did not fill it.
+    // An empty field is sent as null, never as "". An empty string breaks
+    // the .NET DateTime deserializer with a 400. Omitting the field is not
+    // right either: the API now reads an omitted date of birth as "leave it
+    // as it is", so clearing the field would silently keep the old date.
     const { dateOfBirth, ...rest } = draft
-    const body: Partial<Customer> = dateOfBirth ? { ...rest, dateOfBirth } : rest
+    const body: Partial<Customer> = { ...rest, dateOfBirth: dateOfBirth || null }
     return row ? customersStore.update(row.id, body) : customersStore.create(body)
   },
   onSaved: () => customersStore.fetchAll(),
