@@ -20,31 +20,42 @@ async function pickFirstOption(page: import('@playwright/test').Page, inputId: s
 }
 
 /**
- * Books two appointments of the test's own, under a customer nobody else
- * uses, and narrows the table to them. Ticks both rows and returns.
+ * Books appointments of the test's own, under a customer nobody else uses,
+ * on a far-off day, and narrows the table to them.
  *
- * The batch tests used to tick the first two rows of the whole table, which
- * were often bookings the other worker's tests were creating and deleting at
- * that moment. When those rows vanished between ticking and confirming, the
- * hub's refresh left the selection empty, and the batch went out with
- * nothing in it. The day is far out, in a stretch no other spec books into
- * (booking-rules uses 1000-4000 days, dashboard-charts 4100-4900), so a
- * 60-minute delay cannot run into anyone else's booking.
+ * These tests used to act on the first rows of the whole table: often
+ * bookings the other worker's tests were creating and deleting at that
+ * moment, or ones already cancelled. When such a row vanished between
+ * ticking and confirming, the hub's refresh left the selection empty and the
+ * batch went out with nothing in it; editing or cancelling "the first row"
+ * changed whatever happened to be there. The day is in a stretch no other
+ * spec books into (booking-rules uses 1000-4000 days, dashboard-charts
+ * 4100-4900), so a 60-minute delay cannot run into anyone else's booking.
  */
-async function ownTwoRows(page: import('@playwright/test').Page, api: import('./fixtures').Fixtures) {
+async function showOwnBookings(
+  page: import('@playwright/test').Page,
+  api: import('./fixtures').Fixtures,
+  times: string[],
+) {
   const customer = await api.customer()
   const d = new Date()
   d.setDate(d.getDate() + 5000 + Math.floor(Math.random() * 800))
   while (d.getDay() !== 1) d.setDate(d.getDate() + 1)
   const pad = (n: number) => String(n).padStart(2, '0')
   const day = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
-  await api.appointment(`${day}T09:00:00`, { customerId: customer.id })
-  await api.appointment(`${day}T09:30:00`, { customerId: customer.id })
+  for (const time of times) {
+    await api.appointment(`${day}T${time}:00`, { customerId: customer.id })
+  }
 
   await page.reload()
   await page.fill('input[type="search"]', customer.name)
+  await expect(page.locator('tbody tr')).toHaveCount(times.length)
+}
+
+/** Books two of the test's own appointments and ticks both rows. */
+async function ownTwoRows(page: import('@playwright/test').Page, api: import('./fixtures').Fixtures) {
+  await showOwnBookings(page, api, ['09:00', '09:30'])
   const checkboxes = page.locator('tbody input[type="checkbox"]')
-  await expect(checkboxes).toHaveCount(2)
   await checkboxes.nth(0).check()
   await checkboxes.nth(1).check()
 }
@@ -80,8 +91,8 @@ test.describe('appointments page', () => {
     await expect(page.locator('table')).toContainText('Scheduled')
   })
 
-  test('edits an appointment status to On Going', async ({ page }) => {
-    // Click the first edit button in the table.
+  test('edits an appointment status to On Going', async ({ page, api }) => {
+    await showOwnBookings(page, api, ['10:00'])
     await page.locator('button[aria-label="Edit appointment"]').first().click()
     await page.waitForSelector('#appt-status')
 
@@ -92,7 +103,8 @@ test.describe('appointments page', () => {
     await expect(page.locator('table')).toContainText('On Going')
   })
 
-  test('cancels an appointment via the trash icon', async ({ page }) => {
+  test('cancels an appointment via the trash icon', async ({ page, api }) => {
+    await showOwnBookings(page, api, ['11:00'])
     await page.locator('button[aria-label="Cancel appointment"]').first().click()
     // Confirm dialog should appear. Match the title by role: "Cancel
     // appointment" is also the confirm button's label, so a bare text=

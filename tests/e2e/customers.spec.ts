@@ -15,6 +15,16 @@ test.beforeEach(async ({ adminPage }) => {
 const rowFor = (page: import('@playwright/test').Page, name: string) =>
   page.locator('tbody tr').filter({ hasText: name })
 
+/**
+ * Searches for `name`, so the row is on screen. The list shows 20 at a time;
+ * once the suite had left more than 20 customers behind, a new or edited one
+ * that sorted past the twentieth was simply not rendered, and the test looked
+ * for it in vain.
+ */
+async function showOnly(page: import('@playwright/test').Page, name: string): Promise<void> {
+  await page.fill('input[type="search"]', name)
+}
+
 test.describe('customers page', () => {
   test('creates a customer and it appears in the table', async ({ adminPage, api }) => {
     const unique = `Cust ${uniqueSuffix()}`
@@ -30,6 +40,7 @@ test.describe('customers page', () => {
     await adminPage.click('button:has-text("Save")')
 
     await expect(adminPage.locator('.toast').filter({ hasText: /created/i })).toBeVisible()
+    await showOnly(adminPage, unique)
     await expect(rowFor(adminPage, unique)).toBeVisible()
   })
 
@@ -40,6 +51,7 @@ test.describe('customers page', () => {
     const newName = `Edited ${uniqueSuffix()}`
     api.trackUiCreated('/api/customers', newName)
 
+    await showOnly(adminPage, customer.name)
     await rowFor(adminPage, customer.name).getByRole('button', { name: 'Edit customer' }).click()
     await adminPage.waitForSelector('#customer-name')
 
@@ -47,7 +59,9 @@ test.describe('customers page', () => {
     await adminPage.click('button:has-text("Save")')
 
     await expect(adminPage.locator('.toast').filter({ hasText: /updated/i })).toBeVisible()
+    await showOnly(adminPage, newName)
     await expect(rowFor(adminPage, newName)).toBeVisible()
+    await showOnly(adminPage, customer.name)
     await expect(rowFor(adminPage, customer.name)).toHaveCount(0)
   })
 
@@ -55,6 +69,7 @@ test.describe('customers page', () => {
     const customer = await api.customer()
     await adminPage.reload()
 
+    await showOnly(adminPage, customer.name)
     const row = rowFor(adminPage, customer.name)
     await expect(row).toBeVisible()
     await row.getByRole('button', { name: 'Remove customer' }).click()
