@@ -37,6 +37,18 @@ public class AppointmentsController : ControllerBase
 
     private bool CallerIsAdmin => User.IsInRole("Admin");
 
+    // The caller's user id, or null when nobody is signed in — which the
+    // anonymous booking endpoints have to tell apart from a user.
+    private int? SignedInUserId =>
+        User.Identity?.IsAuthenticated == true && CallerUserId > 0 ? CallerUserId : null;
+
+    // The refusal when the caller may not book for the customer the body
+    // names. Worded for the /book visitor, the one caller who can meet it:
+    // what is missing is the details they would have entered on this visit,
+    // which is where the booking token comes from.
+    public const string BookingNeedsCustomerDetails =
+        "This booking needs the customer details entered in this visit.";
+
     // Admin-only: the global appointment list would otherwise leak every
     // customer's bookings to any authenticated user.
     [Authorize(Roles = "Admin")]
@@ -68,13 +80,20 @@ public class AppointmentsController : ControllerBase
     }
 
     // Anonymous: the public /book flow lets a first-time visitor schedule an
-    // appointment without creating an account first.
+    // appointment without creating an account first. Anonymous is not the
+    // same as unchecked, though: who may book for which customer is decided
+    // by CanBookForCustomerAsync, and decided here, before the service takes
+    // the worker's lock or reads the calendar for a request it would refuse.
     [AllowAnonymous]
     [HttpPost]
     public async Task<IActionResult> Create([FromBody] AppointmentRequestDTO dto)
     {
         if (!ModelState.IsValid)
             return BadRequest(ModelState);
+
+        if (!await _access.CanBookForCustomerAsync(
+                SignedInUserId, CallerIsAdmin, dto.CustomerId, dto.BookingToken))
+            return StatusCode(StatusCodes.Status403Forbidden, BookingNeedsCustomerDetails);
 
         var result = await _service.Create(dto);
 
@@ -87,13 +106,17 @@ public class AppointmentsController : ControllerBase
     // Books a weekly-recurring series in one request. Conflicting occurrences
     // are skipped individually rather than failing the whole series — the
     // response reports which dates were actually created vs. skipped.
-    // Anonymous for the same reason as Create above.
+    // Anonymous, and checked, for the same reasons as Create above.
     [AllowAnonymous]
     [HttpPost("recurring")]
     public async Task<IActionResult> CreateRecurring([FromBody] RecurringAppointmentRequestDTO dto)
     {
         if (!ModelState.IsValid)
             return BadRequest(ModelState);
+
+        if (!await _access.CanBookForCustomerAsync(
+                SignedInUserId, CallerIsAdmin, dto.CustomerId, dto.BookingToken))
+            return StatusCode(StatusCodes.Status403Forbidden, BookingNeedsCustomerDetails);
 
         var result = await _service.CreateRecurring(dto);
 
@@ -112,7 +135,13 @@ public class AppointmentsController : ControllerBase
         if (!await _access.CanMutateAsync(CallerUserId, CallerIsAdmin, new[] { id }))
             return Forbid();
 
-        var result = await _service.Update(id, dto);
+        // Owning the booking is enough to reschedule it; changing anything
+        // else on it — its status, customer, worker or service — takes an
+        // admin or the assigned worker. See CanChangeStatusAsync and the
+        // isStaff parameter of IAppointmentsService.Update.
+        var isStaff = await _access.CanChangeStatusAsync(CallerUserId, CallerIsAdmin, id);
+
+        var result = await _service.Update(id, dto, isStaff);
 
         if (!result.Success)
             return BadRequest(result.Error);
@@ -139,10 +168,14 @@ public class AppointmentsController : ControllerBase
 
     // Status transition for the worker portal: a worker may start, complete or
     // mark as no-show an appointment assigned to them (admins, any).
+    //
+    // CanChangeStatusAsync, not CanMutateAsync: the latter also admits the
+    // booking's customer, who could then PATCH their own appointment to
+    // Completed — the same hole Update closes for PUT, one request away.
     [HttpPatch("{id:int}/status")]
     public async Task<IActionResult> ChangeStatus(int id, [FromBody] ChangeStatusDTO dto)
     {
-        if (!await _access.CanMutateAsync(CallerUserId, CallerIsAdmin, new[] { id }))
+        if (!await _access.CanChangeStatusAsync(CallerUserId, CallerIsAdmin, id))
             return Forbid();
 
         var result = await _service.ChangeStatus(id, dto.Status);

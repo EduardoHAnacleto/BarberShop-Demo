@@ -33,6 +33,7 @@ public class WorkerValidator : AbstractValidator<WorkerDTO>
             .When(x => !string.IsNullOrWhiteSpace(x.Position));
 
         RuleFor(x => x.DateOfBirth)
-            .LessThan(DateTime.UtcNow).WithMessage("DateOfBirth must be in the past.");
+            .LessThan(DateTime.UtcNow).WithMessage("DateOfBirth must be in the past.")
+            .When(x => x.DateOfBirth.HasValue);
     }
 }

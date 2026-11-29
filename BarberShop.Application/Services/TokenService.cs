@@ -9,11 +9,21 @@ namespace BarberShop.Application.Services;
 
 public class TokenService
 {
-    // Tokens are long-lived by design: real session lifetime is governed by
-    // the SecurityStamp claim, which is validated on every request and rotated
-    // on logout / password change / email change. The far-future exp exists
-    // only because JWT validation requires one.
-    private const int TokenLifetimeDays = 365;
+    // Session lifetime is primarily governed by the SecurityStamp claim, which
+    // is validated on every request and rotated on logout / password change /
+    // email change / role change / deactivation — so a stolen token can
+    // always be revoked, and a token never outlives the role it claims.
+    //
+    // The exp is nonetheless a real bound, not a formality. The SignalR JS
+    // client cannot set an Authorization header on the WebSocket transport, so
+    // it appends the JWT as ?access_token= in the URL, where it can be captured
+    // by any proxy or access log in the path. A 365-day exp meant such a
+    // capture stayed usable for a year unless someone happened to log out.
+    //
+    // "Remember me" now selects between the two: unchecked gives a token that
+    // expires with the working day, checked gives one that survives restarts.
+    private const int DefaultTokenLifetimeHours = 12;
+    private const int RememberMeTokenLifetimeDays = 30;
 
     private readonly SymmetricSecurityKey _key;
     private readonly string _issuer;
@@ -36,7 +46,13 @@ public class TokenService
         _key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey));
     }
 
-    public string GenerateToken(User user)
+    /// <param name="rememberMe">
+    /// When true the token is issued with the longer lifetime. Previously this
+    /// flag reached the API and was discarded, so every session lasted a year
+    /// regardless — while the frontend's own type documented it as producing a
+    /// 30-day token. The comment and the behaviour now agree.
+    /// </param>
+    public string GenerateToken(User user, bool rememberMe = false)
     {
         var creds = new SigningCredentials(_key, SecurityAlgorithms.HmacSha256);
 
@@ -54,7 +70,9 @@ public class TokenService
             issuer: _issuer,
             audience: _audience,
             claims: claims,
-            expires: DateTime.UtcNow.AddDays(TokenLifetimeDays),
+            expires: rememberMe
+                ? DateTime.UtcNow.AddDays(RememberMeTokenLifetimeDays)
+                : DateTime.UtcNow.AddHours(DefaultTokenLifetimeHours),
             signingCredentials: creds
         );
 

@@ -48,10 +48,35 @@ public class RedisService : IRedisService
         await _db.KeyDeleteAsync(key);
     }
     // ===============================
+    // PREFIX VERSION
+    // ===============================
+    // One counter per prefix, with no expiry: the only thing that may change
+    // it is InvalidateByPrefixAsync. Kept under its own "cachever:" namespace
+    // so the key sweep below never deletes it (no prefix the services
+    // invalidate is the start of "cachever:") — a counter that dropped back
+    // to 0 could hand out an old entry again. A missing counter reads as 0.
+    private static RedisKey VersionKey(string prefix) => $"cachever:{prefix}";
+
+    public async Task<long> GetPrefixVersionAsync(string prefix)
+    {
+        var value = await _db.StringGetAsync(VersionKey(prefix));
+
+        return value.HasValue ? (long)value : 0;
+    }
+
+    // ===============================
     // INVALIDATE BY PREFIX
     // ===============================
     public async Task InvalidateByPrefixAsync(string prefix)
     {
+        // The version goes up first, atomically (INCR), and that is what
+        // invalidates: from here on every reader looks under new keys.
+        // Deleting the old keys alone could not stop a reader that loaded
+        // its list just before the write from storing it just after the
+        // delete, where it stayed until it expired. The sweep below only
+        // frees the memory the old version's entries still hold.
+        await _db.StringIncrementAsync(VersionKey(prefix));
+
         var endpoints = _redis.GetEndPoints();
         var server = _redis.GetServer(endpoints.First());
 

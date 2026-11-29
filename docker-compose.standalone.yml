@@ -10,8 +10,12 @@ services:
       SA_PASSWORD: "BarberShop@2024"
       ACCEPT_EULA: "Y"
       MSSQL_PID: "Express"
+    # Loopback only, like the api port below. Published on every interface,
+    # the database answered to sa, with the password written in this file,
+    # from anywhere on the LAN. Tools on this host still connect to
+    # localhost,1433; the containers use sqlserver:1433.
     ports:
-      - "1433:1433"
+      - "127.0.0.1:1433:1433"
     volumes:
       - sqlserver_data:/var/opt/mssql
     healthcheck:
@@ -44,18 +48,34 @@ services:
         condition: service_healthy
     environment:
       SA_PASSWORD: "BarberShop@2024"
-    # The schema is passed as an environment variable and piped into sqlcmd
-    # so the recruiter does not need any extra files on disk.
+    # The schema is written inline so the recruiter does not need any extra
+    # files on disk. It is a copy of database/schema.sql, and has to be kept
+    # in step with it: the API maps every column it knows about, so a column
+    # missing here fails every query on that table (SchemaScriptTests check
+    # the parts that matter most).
+    #
+    # Each -Q argument is one double-quoted shell string, so the SQL inside
+    # must never contain a double quote: the first one would end the string,
+    # and bash would run the rest of the script as shell commands.
+    #
+    # set -e and sqlcmd -b: stop at the first error and exit non-zero.
+    # Without them sqlcmd prints the error, carries on and exits 0, and the
+    # api (which waits for service_completed_successfully) starts against a
+    # schema missing whatever failed.
     entrypoint: /bin/bash
     command:
       - -c
       - |
-        /opt/mssql-tools18/bin/sqlcmd -S sqlserver -U sa -P "BarberShop@2024" -C -l 30 -Q "
+        set -e
+
+        /opt/mssql-tools18/bin/sqlcmd -S sqlserver -U sa -P "BarberShop@2024" -C -b -l 30 -Q "
           IF NOT EXISTS (SELECT name FROM sys.databases WHERE name = 'barbershop')
             CREATE DATABASE barbershop;
         "
 
-        /opt/mssql-tools18/bin/sqlcmd -S sqlserver -U sa -P "BarberShop@2024" -d barbershop -C -l 30 -Q "
+        /opt/mssql-tools18/bin/sqlcmd -S sqlserver -U sa -P "BarberShop@2024" -d barbershop -C -b -l 30 -Q "
+          SET QUOTED_IDENTIFIER ON;
+
           IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[Services]') AND type = 'U')
           BEGIN
             CREATE TABLE [dbo].[Services] (
@@ -89,7 +109,7 @@ services:
             CREATE TABLE [dbo].[Workers] (
               [WorkerId]          INT           NOT NULL IDENTITY(1,1),
               [WorkerName]        NVARCHAR(100) NOT NULL,
-              [WorkerDateOfBirth] DATETIME2     NOT NULL,
+              [WorkerDateOfBirth] DATETIME2     NULL,
               [WorkerAddress]     NVARCHAR(200) NOT NULL DEFAULT '',
               [WorkerPosition]    NVARCHAR(100) NOT NULL DEFAULT '',
               [WorkerPhoneNumber] NVARCHAR(20)  NOT NULL DEFAULT '',
@@ -169,6 +189,7 @@ services:
               [AppointmentCustomerId]   INT           NOT NULL,
               [AppointmentServiceId]    INT           NOT NULL,
               [AppointmentScheduledFor] DATETIME2     NOT NULL,
+              [AppointmentServicePrice] DECIMAL(10,2) NOT NULL DEFAULT 0,
               [AppointmentStatus]       INT           NOT NULL DEFAULT 0,
               [AppointmentCompletedAt]  DATETIME2     NULL,
               [AppointmentExtraDetails] NVARCHAR(500) NOT NULL DEFAULT '',
@@ -197,6 +218,68 @@ services:
           IF COL_LENGTH('dbo.Appointments', 'AppointmentReminder1hSentAt') IS NULL
           BEGIN
             ALTER TABLE [dbo].[Appointments] ADD [AppointmentReminder1hSentAt] DATETIME2 NULL;
+          END
+
+          -- The price charged, stored per booking (see database/schema.sql).
+          -- A database built by an older copy of this file has the table but
+          -- not the column: add it, then price the existing bookings from
+          -- the current price list, which is how revenue was computed until
+          -- now. The UPDATE goes through EXEC because this whole script is
+          -- one batch, compiled as a unit, and a plain UPDATE naming the
+          -- column fails before the ALTER that adds it has run.
+          IF COL_LENGTH('dbo.Appointments', 'AppointmentServicePrice') IS NULL
+          BEGIN
+            ALTER TABLE [dbo].[Appointments]
+              ADD [AppointmentServicePrice] DECIMAL(10,2) NOT NULL
+                CONSTRAINT [DF_Appointments_ServicePrice] DEFAULT (0);
+
+            EXEC('UPDATE a SET a.[AppointmentServicePrice] = s.[ServicePrice]
+                  FROM [dbo].[Appointments] a
+                  INNER JOIN [dbo].[Services] s ON s.[ServiceId] = a.[AppointmentServiceId];');
+          END
+
+          -- A date of birth never given is NULL, not 0001-01-01 (see
+          -- database/schema.sql): Customer defaulted to DateTime.MinValue and
+          -- the worker column could not hold NULL, so both were listed as
+          -- born in year 1. Let the worker column hold NULL, then clear the
+          -- year-1 dates of both. Through EXEC for the same reason as the
+          -- price backfill above. Safe to run again.
+          IF EXISTS (
+            SELECT * FROM sys.columns
+            WHERE object_id = OBJECT_ID(N'[dbo].[Workers]')
+              AND name = 'WorkerDateOfBirth'
+              AND is_nullable = 0)
+          BEGIN
+            ALTER TABLE [dbo].[Workers] ALTER COLUMN [WorkerDateOfBirth] DATETIME2 NULL;
+          END
+          EXEC('UPDATE [dbo].[Workers] SET [WorkerDateOfBirth] = NULL
+                WHERE [WorkerDateOfBirth] = ''0001-01-01'';
+                UPDATE [dbo].[Customers] SET [CustomerDateOfBirth] = NULL
+                WHERE [CustomerDateOfBirth] = ''0001-01-01'';');
+
+          -- At most one active booking per worker per start time: the
+          -- backstop behind the per-worker booking lock in the API (see
+          -- database/schema.sql). A filtered index, hence SET
+          -- QUOTED_IDENTIFIER ON at the top of this script. Existing data
+          -- that already breaks it is reported, not repaired: which of two
+          -- customers keeps the slot is for the shop to decide.
+          IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'UX_Appointments_Worker_ScheduledFor_Active')
+          BEGIN
+            IF EXISTS (
+              SELECT 1
+              FROM [dbo].[Appointments]
+              WHERE [AppointmentStatus] IN (0, 1)
+              GROUP BY [AppointmentWorkerId], [AppointmentScheduledFor]
+              HAVING COUNT(*) > 1)
+            BEGIN
+              RAISERROR(N'Cannot create UX_Appointments_Worker_ScheduledFor_Active: some workers have more than one active (Scheduled or OnGoing) appointment at the same start time. This script will not choose which booking to keep. List them with: SELECT AppointmentWorkerId, AppointmentScheduledFor, COUNT(*) FROM dbo.Appointments WHERE AppointmentStatus IN (0, 1) GROUP BY AppointmentWorkerId, AppointmentScheduledFor HAVING COUNT(*) > 1; then cancel (status 3) or move the extra bookings and run this script again.', 16, 1);
+            END
+            ELSE
+            BEGIN
+              CREATE UNIQUE INDEX [UX_Appointments_Worker_ScheduledFor_Active]
+                ON [dbo].[Appointments] ([AppointmentWorkerId], [AppointmentScheduledFor])
+                WHERE [AppointmentStatus] IN (0, 1);
+            END
           END
 
           IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[Reviews]') AND type = 'U')
@@ -291,10 +374,15 @@ services:
               (6, 1, '10:30', '16:00', NULL,     NULL      );
           END
 
+          -- Admin user, password Admin@123 (as in database/schema.sql). Every
+          -- dollar sign in the hash is written backslash-dollar-dollar: compose
+          -- turns the double dollar into one, and the backslash stops bash,
+          -- which reads this string in double quotes, from expanding the dollar
+          -- and the digits after it as positional parameters, which are empty.
           IF NOT EXISTS (SELECT 1 FROM [dbo].[Users] WHERE [UserEmail] = 'admin@barbershop.com')
           BEGIN
             INSERT INTO [dbo].[Users] ([UserEmail],[UserPasswordHash],[UserRole],[UserIsActive],[UserCreatedAt],[UserFailedLoginAttempts])
-            VALUES ('admin@barbershop.com', '$2a$$11$$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2uheWG/igi.', 3, 1, GETUTCDATE(), 0);
+            VALUES ('admin@barbershop.com', '\$$2b\$$11\$$cD04dd4G8a7aCXrOcytdb.DxlMxiFpPI6RX/LxK15/G.hdfMlbYNi', 3, 1, GETUTCDATE(), 0);
           END
         "
     restart: "no"
@@ -305,8 +393,11 @@ services:
   redis:
     image: redis:7-alpine
     container_name: barbershop-redis
+    # Loopback only: this Redis has no password, so a port open to the LAN
+    # let anyone read or rewrite the cache (cached lists, security stamps).
+    # localhost:6379 still works on this host; the api uses redis:6379.
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -322,8 +413,12 @@ services:
   api:
     image: SEU_USUARIO/barbershop-api:latest
     container_name: barbershop-api
+    # Loopback only, for the reason given in docker-compose.yml: the API
+    # trusts X-Forwarded-For from the private ranges, so a port open to the
+    # LAN let any machine there forge it and dodge the sign-in rate limit.
+    # http://localhost:8080 on this machine works as before.
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     environment:
       - ASPNETCORE_ENVIRONMENT=Production
       - ASPNETCORE_URLS=http://+:8080
@@ -355,8 +450,11 @@ services:
   prometheus:
     image: prom/prometheus:latest
     container_name: barbershop-prometheus
+    # Loopback only, as are Loki's and Tempo's below: none of them asks for
+    # a login, and each accepts writes (remote-write metrics, pushed logs,
+    # OTLP traces) from whoever can reach it. Still open on localhost.
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     volumes:
       - prometheus_data:/prometheus
     command:
@@ -377,7 +475,7 @@ services:
     container_name: barbershop-loki
     user: "0"
     ports:
-      - "3100:3100"
+      - "127.0.0.1:3100:3100"
     volumes:
       - loki_data:/var/loki
     command: -config.file=/etc/loki/loki.yml
@@ -394,9 +492,9 @@ services:
     container_name: barbershop-tempo
     user: "0"
     ports:
-      - "3200:3200"
-      - "4317:4317"
-      - "4318:4318"
+      - "127.0.0.1:3200:3200"
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
     volumes:
       - tempo_data:/var/tempo
     command: -config.file=/etc/tempo/tempo.yml
@@ -411,8 +509,11 @@ services:
   grafana:
     image: grafana/grafana:latest
     container_name: barbershop-grafana
+    # Loopback only: this Grafana signs everyone in as an anonymous Admin,
+    # so a port open to the LAN made anyone on it an admin of the dashboards
+    # and their data sources. http://localhost:3000 here works as before.
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       - GF_AUTH_ANONYMOUS_ENABLED=true
       - GF_AUTH_ANONYMOUS_ORG_ROLE=Admin

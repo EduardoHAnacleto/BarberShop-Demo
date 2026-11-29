@@ -3,7 +3,6 @@ using BarberShop.Application.DTOs;
 using BarberShop.Application.Interfaces;
 using BarberShop.Domain.Enums;
 using BarberShop.Domain.Models;
-using Google.Apis.Auth;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using System.Diagnostics;
@@ -56,6 +55,9 @@ public class AuthService : IAuthService
     private readonly IConfiguration _config;
     private readonly ISecurityStampService _stamps;
     private readonly IEmailService _email;
+    private readonly IRedisService _redis;
+    private readonly IGoogleTokenValidator _google;
+    private readonly INotificationPublisher _notifications;
 
     public AuthService(
         IUnitOfWork uow,
@@ -63,7 +65,10 @@ public class AuthService : IAuthService
         ILogger<AuthService> logger,
         IConfiguration config,
         ISecurityStampService stamps,
-        IEmailService email)
+        IEmailService email,
+        IRedisService redis,
+        IGoogleTokenValidator google,
+        INotificationPublisher notifications)
     {
         _uow = uow;
         _token = token;
@@ -71,6 +76,9 @@ public class AuthService : IAuthService
         _config = config;
         _stamps = stamps;
         _email = email;
+        _redis = redis;
+        _google = google;
+        _notifications = notifications;
     }
 
     // =========================
@@ -93,6 +101,13 @@ public class AuthService : IAuthService
 
         if (user == null || !user.IsActive)
         {
+            // The answer is the same as for a wrong password, so the time it
+            // takes must be too. Without a password check this returned in
+            // well under a millisecond, where a wrong password costs a full
+            // BCrypt verify — and the difference told anyone timing the
+            // endpoint which addresses have an account.
+            SpendAPasswordCheck(dto.Password);
+
             _loginFailed.Add(1, new TagList { { "reason", "user_not_found_or_inactive" } });
             _logger.LogWarning("Login failed — user not found or inactive: {Email}", email);
             return Result<AuthResponseDTO>.Fail("Invalid credentials");
@@ -107,7 +122,14 @@ public class AuthService : IAuthService
             return Result<AuthResponseDTO>.Fail("Account is locked");
         }
 
-        if (!BCrypt.Net.BCrypt.Verify(dto.Password, user.PasswordHash))
+        // Counted even for an account with no password (see PasswordMatches).
+        // Nobody can guess their way into one, so the lockout protects
+        // nothing there — but skipping it would make such an account answer
+        // "Invalid credentials" for ever where any other says "Account is
+        // locked" after five tries, which tells a stranger which addresses
+        // sign in only with Google. Locking it costs its owner nothing:
+        // Google sign-in does not consult LockoutEnd.
+        if (!PasswordMatches(dto.Password, user.PasswordHash))
         {
             user.FailedLoginAttempts++;
 
@@ -123,6 +145,21 @@ public class AuthService : IAuthService
             _uow.Users.Update(user);
             await _uow.SaveAsync();
 
+            // UsersService caches "users:all", and only its own create/update/
+            // delete invalidate it. Lockout state is written here, so the admin
+            // users table kept serving a cached row with lockoutEnd null for an
+            // account the login endpoint was already refusing as locked — and
+            // the "Remove lockout" button, which keys off that field, could
+            // never appear. Only invalidate on the transition, not on every
+            // failed password.
+            //
+            // Best-effort, like every invalidation after a commit here: the
+            // lockout is already saved. A Redis outage used to escape from
+            // here as a 500 — on the login endpoint, where the client cannot
+            // tell "server broken" from "wrong password".
+            if (user.FailedLoginAttempts >= 5)
+                await InvalidateAfterCommitAsync("users");
+
             _loginFailed.Add(1, new TagList { { "reason", "wrong_password" } });
             _logger.LogWarning(
                 "Login failed — wrong password for {Email} (attempt {Attempts})",
@@ -131,15 +168,27 @@ public class AuthService : IAuthService
             return Result<AuthResponseDTO>.Fail("Invalid credentials");
         }
 
+        // Same reasoning in reverse: a successful login clears the lockout, and
+        // the cached list would otherwise keep showing the account as locked.
+        // Guarded so a routine sign-in does not evict the list every time.
+        var hadLockState = user.FailedLoginAttempts > 0 || user.LockoutEnd.HasValue;
+
         user.FailedLoginAttempts = 0;
         user.LockoutEnd = null;
         _uow.Users.Update(user);
         await _uow.SaveAsync();
 
-        // Tokens are long-lived and revoked via SecurityStamp rotation on
-        // logout / credential change. RememberMe only affects how long the
-        // frontend persists the cookie.
-        var token = _token.GenerateToken(user);
+        // Best-effort for the same reason: the cleared lockout is committed,
+        // and a Redis outage used to turn a correct password into a 500 — the
+        // user could not sign in at all while the cache was down, for the
+        // sake of a list only the admin page reads.
+        if (hadLockState)
+            await InvalidateAfterCommitAsync("users");
+
+        // RememberMe now governs the token's own lifetime as well as how long
+        // the frontend persists the cookie. Revocation still runs through
+        // SecurityStamp rotation on logout / credential change.
+        var token = _token.GenerateToken(user, dto.RememberMe);
 
         _loginSuccess.Add(1, new TagList { { "user.role", user.UserRole.ToString() } });
         span?.SetTag("user.id", user.Id);
@@ -165,7 +214,7 @@ public class AuthService : IAuthService
 
         _logger.LogInformation("Google login attempt");
 
-        GoogleJsonWebSignature.Payload payload;
+        GoogleIdentity payload;
 
         try
         {
@@ -179,11 +228,7 @@ public class AuthService : IAuthService
                 return Result<AuthResponseDTO>.Fail("Google login is not configured");
             }
 
-            var settings = new GoogleJsonWebSignature.ValidationSettings
-            {
-                Audience = new[] { googleClientId }
-            };
-            payload = await GoogleJsonWebSignature.ValidateAsync(dto.IdToken, settings);
+            payload = await _google.ValidateAsync(dto.IdToken, googleClientId);
         }
         catch (Exception ex)
         {
@@ -213,10 +258,18 @@ public class AuthService : IAuthService
 
         if (user == null)
         {
-            // Check IsActive-equivalent: new Google users are created active.
-            // First-time Google sign-in: create Customer + User in a single transaction
-            // so a failed second SaveAsync does not leave an orphan Customer record.
-            await _uow.BeginTransactionAsync();
+            // First-time Google sign-in: new Google users are created
+            // active, with a Customer profile of their own.
+            //
+            // Customer and User are linked through the navigation property
+            // rather than a pre-fetched Id, so both rows insert in a single
+            // SaveChangesAsync — one implicit transaction EF Core can retry
+            // as a unit. This used to open a manual transaction, which
+            // EnableRetryOnFailure rejects outright: BeginTransactionAsync
+            // threw InvalidOperationException every time, the catch below
+            // turned it into "Registration failed. Please try again.", and
+            // first-time Google sign-in never worked. Same shape as
+            // RegisterAsync, for the same reason.
             try
             {
                 var customerName = !string.IsNullOrWhiteSpace(payload.Name)
@@ -230,7 +283,6 @@ public class AuthService : IAuthService
                     PhoneNumber = string.Empty,
                 };
                 await _uow.Customers.AddAsync(customer);
-                await _uow.SaveAsync();
 
                 user = new User
                 {
@@ -239,12 +291,11 @@ public class AuthService : IAuthService
                     UserRole = UserRoles.Client,
                     IsActive = true,
                     PasswordHash = string.Empty,
-                    CustomerId = customer.Id,
+                    Customer = customer,
                 };
 
                 await _uow.Users.AddAsync(user);
                 await _uow.SaveAsync();
-                await _uow.CommitAsync();
 
                 _logger.LogInformation(
                     "New user created via Google login: {Email} (CustomerId {CustomerId})",
@@ -252,10 +303,16 @@ public class AuthService : IAuthService
             }
             catch (Exception ex)
             {
-                await _uow.RollbackAsync();
+                // Nothing to roll back: the single SaveChangesAsync either
+                // inserted both rows or neither.
                 _logger.LogError(ex, "Google registration failed for {Email}", email);
                 return Result<AuthResponseDTO>.Fail("Registration failed. Please try again.");
             }
+
+            // After the try, not inside it: the account exists now, and a
+            // cache or SignalR hiccup must not be reported as a failed
+            // sign-in. See AnnounceSignupAsync.
+            await AnnounceSignupAsync();
         }
         else
         {
@@ -282,7 +339,7 @@ public class AuthService : IAuthService
             }
         }
 
-        var token = _token.GenerateToken(user);
+        var token = _token.GenerateToken(user, dto.RememberMe);
 
         _googleLogins.Add(1);
         span?.SetTag("user.id", user.Id);
@@ -332,6 +389,7 @@ public class AuthService : IAuthService
             return Result<AuthResponseDTO>.Fail("This email is already registered.");
         }
 
+        User user;
         try
         {
             // Create the customer profile and link it via the navigation property
@@ -349,7 +407,7 @@ public class AuthService : IAuthService
             await _uow.Customers.AddAsync(customer);
 
             // Create the user account with a hashed password and Client role.
-            var user = new User
+            user = new User
             {
                 Email = email,
                 PasswordHash = BCrypt.Net.BCrypt.HashPassword(dto.Password),
@@ -359,20 +417,6 @@ public class AuthService : IAuthService
             };
             await _uow.Users.AddAsync(user);
             await _uow.SaveAsync();
-
-            var token = _token.GenerateToken(user);
-
-            _loginSuccess.Add(1, new TagList { { "user.role", user.UserRole.ToString() } });
-            _logger.LogInformation(
-                "Client registered successfully: {Email} (UserId {UserId})",
-                email, user.Id);
-
-            return Result<AuthResponseDTO>.Ok(new AuthResponseDTO
-            {
-                Token = token,
-                Email = user.Email,
-                UserRole = user.UserRole.ToString(),
-            });
         }
         catch (Exception ex)
         {
@@ -380,7 +424,70 @@ public class AuthService : IAuthService
             _logger.LogError(ex, "Registration failed for {Email}", email);
             return Result<AuthResponseDTO>.Fail("Registration failed. Please try again.");
         }
+
+        // Committed. Everything from here on runs for an account that exists,
+        // so none of it may turn into "Registration failed" — the user would
+        // retry and be told the email is already registered.
+        await AnnounceSignupAsync();
+
+        // Registration has no "remember me" choice, so the session starts
+        // with the short default lifetime; signing in afterwards is where
+        // the user opts into a persistent one.
+        var token = _token.GenerateToken(user);
+
+        _loginSuccess.Add(1, new TagList { { "user.role", user.UserRole.ToString() } });
+        _logger.LogInformation(
+            "Client registered successfully: {Email} (UserId {UserId})",
+            email, user.Id);
+
+        return Result<AuthResponseDTO>.Ok(new AuthResponseDTO
+        {
+            Token = token,
+            Email = user.Email,
+            UserRole = user.UserRole.ToString(),
+        });
     }
+
+    /// <summary>
+    /// Drops the cached admin lists a self-service signup has just made stale,
+    /// then tells the admin pages already showing them to refetch.
+    ///
+    /// Both lists. UsersService and CustomersService invalidate their own
+    /// prefixes on their own writes, but register and first-time Google
+    /// sign-in create a User *and* a Customer from here, outside either
+    /// service — and only "users" used to be cleared, so the admin customers
+    /// list went on missing every new client for up to ten minutes.
+    ///
+    /// And the change events, which those services publish on their writes
+    /// and these paths never did: an admin with the users or customers page
+    /// open did not see a new client appear until they reloaded. Published
+    /// after the invalidation, so the refetch they trigger reads fresh data.
+    ///
+    /// Best-effort, because it runs after the commit. Redis being briefly
+    /// unreachable used to surface as "Registration failed. Please try
+    /// again." for an account that had in fact been created, and the retry
+    /// then answered "This email is already registered."
+    /// </summary>
+    private async Task AnnounceSignupAsync()
+    {
+        await InvalidateAfterCommitAsync("users", "customers");
+        await NotifyAfterCommitAsync(("users", "UsersChanged"), ("customers", "CustomersChanged"));
+    }
+
+    /// <summary>
+    /// Publishes change events after a write that has already been committed,
+    /// best-effort, as every service's writes now do (see AfterCommit): a
+    /// SignalR failure is logged, never reported as the write failing.
+    /// </summary>
+    private Task NotifyAfterCommitAsync(params (string Channel, string EventName)[] events)
+        => AfterCommit.NotifyAsync(_notifications, _logger, events);
+
+    /// <summary>
+    /// Drops cached lists after a write that has already been committed,
+    /// best-effort in the same way (see AfterCommit).
+    /// </summary>
+    private Task InvalidateAfterCommitAsync(params string[] prefixes)
+        => AfterCommit.InvalidateAsync(_redis, _logger, prefixes);
 
     // =========================
     // LOGOUT
@@ -432,7 +539,7 @@ public class AuthService : IAuthService
         if (user == null)
             return Result<bool>.Fail("User not found");
 
-        if (!BCrypt.Net.BCrypt.Verify(currentPassword, user.PasswordHash))
+        if (!PasswordMatches(currentPassword, user.PasswordHash))
         {
             _logger.LogWarning(
                 "Change password failed — wrong current password for UserId {UserId}", userId);
@@ -532,6 +639,51 @@ public class AuthService : IAuthService
         return Result<bool>.Ok(true);
     }
 
+    /// <summary>
+    /// Whether <paramref name="password"/> is this account's password.
+    ///
+    /// An account created by first-time Google sign-in has no password: its
+    /// PasswordHash is empty. BCrypt.Verify does not return false for that, it
+    /// throws ArgumentException ("salt cannot be null or empty"), and the
+    /// global handler turned that into a 400 of its own — a different answer
+    /// from a wrong password, so trying any password against an address
+    /// revealed that it was a Google-only account, and the failed attempt was
+    /// never counted. No password matches an account that has none.
+    ///
+    /// It still pays for a check, against the dummy hash: answering "no" at
+    /// once made a Google-only account the one kind that refused a password
+    /// in microseconds, which revealed it by timing instead of by status code.
+    /// </summary>
+    private static bool PasswordMatches(string password, string? passwordHash)
+    {
+        if (string.IsNullOrEmpty(passwordHash))
+        {
+            SpendAPasswordCheck(password);
+            return false;
+        }
+
+        return BCrypt.Net.BCrypt.Verify(password, passwordHash);
+    }
+
+    /// <summary>
+    /// A hash of a random password nobody knows, made by the same
+    /// HashPassword call — so with the same BCrypt work factor — as every real
+    /// account's. Verifying against it costs what verifying a real password
+    /// costs, and can never succeed. Made on first use rather than stored, so
+    /// it follows the work factor if that default ever changes.
+    /// </summary>
+    private static readonly Lazy<string> DummyPasswordHash = new(() =>
+        BCrypt.Net.BCrypt.HashPassword(
+            Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32))));
+
+    /// <summary>
+    /// Runs a BCrypt verify whose result is thrown away, on the sign-in paths
+    /// that reject without having a real hash to check, so every
+    /// "Invalid credentials" takes about as long as a wrong password does.
+    /// </summary>
+    private static void SpendAPasswordCheck(string? password) =>
+        _ = BCrypt.Net.BCrypt.Verify(password ?? string.Empty, DummyPasswordHash.Value);
+
     // Cryptographically random, URL-safe token — not the JWT/BCrypt libraries
     // already in use, so a dedicated generator instead of overloading either.
     private static string GenerateResetToken()
@@ -566,6 +718,20 @@ public class AuthService : IAuthService
 
         _uow.Users.Update(user);
         await _uow.SaveAsync();
+
+        // The admin users page refetches its list after "Remove lockout",
+        // and that list is cached. Without this it came back with the old
+        // lockoutEnd, so the account still read as locked — and the button
+        // was still there — although the login endpoint already let it in.
+        // The lockout transitions in LoginAsync invalidate for the same
+        // reason; this was the one write to lockout state that did not.
+        await InvalidateAfterCommitAsync("users");
+
+        // The admin who clicked refetches anyway; anyone else with the users
+        // page open did not, and went on seeing the account as locked. Every
+        // UsersService write publishes this; the unlock, written here, did
+        // not.
+        await NotifyAfterCommitAsync(("users", "UsersChanged"));
 
         _accountsUnlocked.Add(1);
 

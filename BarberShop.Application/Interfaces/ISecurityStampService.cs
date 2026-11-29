@@ -10,9 +10,10 @@ public interface ISecurityStampService
     Task<bool> ValidateAsync(int userId, string? stamp);
 
     /// <summary>
-    /// Drops the cached stamp for a user so the next validation re-reads the
-    /// database. Call after rotating the stamp (logout / credential change)
-    /// to make revocation take effect immediately.
+    /// Makes the cached stamp for a user unreachable so the next validation
+    /// re-reads the database. Call once the rotated stamp (logout / credential
+    /// change) is committed, not before, to make revocation take effect
+    /// immediately.
     /// </summary>
     Task InvalidateCacheAsync(int userId);
 }

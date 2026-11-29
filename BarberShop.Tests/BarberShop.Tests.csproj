@@ -32,17 +32,23 @@
   </ItemGroup>
 
 	<ItemGroup>
-	  <PackageReference Include="AutoMapper" Version="16.1.1" />
+	  <PackageReference Include="AutoMapper" Version="16.3.0" />
 	  <PackageReference Include="BCrypt.Net-Next" Version="4.1.0" />
 	  <PackageReference Include="coverlet.collector" Version="10.0.0">
 	    <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
 	    <PrivateAssets>all</PrivateAssets>
 	  </PackageReference>
 	  <PackageReference Include="FluentAssertions" Version="8.9.0" />
+	  <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.7" />
 	  <PackageReference Include="Microsoft.Extensions.Configuration" Version="10.0.7" />
 	  <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.7" />
 	  <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.4.0" />
 	  <PackageReference Include="Moq" Version="4.20.72" />
+	  <!-- The SQLite build EF Core 10.0.7 brings in (2.1.11) is inside advisory
+	       GHSA-2m69-gcr7-jv3q (<= 2.1.11); 2.1.12 is the first release outside it.
+	       Test-only: SQLite backs the tests that check which columns an UPDATE
+	       writes (Database/StaleCopyWriteTests). -->
+	  <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.12" />
 	  <PackageReference Include="StackExchange.Redis" Version="2.12.14" />
 	  <PackageReference Include="xunit" Version="2.9.3" />
 	  <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5">

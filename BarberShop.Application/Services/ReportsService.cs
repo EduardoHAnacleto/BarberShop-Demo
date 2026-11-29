@@ -30,8 +30,11 @@ public class ReportsService : IReportsService
 
         return new ReportsSummaryDTO
         {
-            TotalRevenue = completed.Sum(a => a.Service.Price),
-            RevenueLast30Days = completed.Where(a => a.ScheduledFor >= cutoff).Sum(a => a.Service.Price),
+            // ServicePrice, not Service.Price: the figure charged at the
+            // time, so a price change today leaves past revenue where it was.
+            // See Appointment.ServicePrice.
+            TotalRevenue = completed.Sum(a => a.ServicePrice),
+            RevenueLast30Days = completed.Where(a => a.ScheduledFor >= cutoff).Sum(a => a.ServicePrice),
             CompletedCount = completed.Count,
             CancelledCount = cancelledCount,
             CancellationRate = denominator == 0 ? 0 : (double)cancelledCount / denominator,
@@ -41,7 +44,7 @@ public class ReportsService : IReportsService
                 {
                     ServiceId = g.Key.ServiceId,
                     ServiceName = g.Key.Name,
-                    Revenue = g.Sum(a => a.Service.Price),
+                    Revenue = g.Sum(a => a.ServicePrice),
                     CompletedCount = g.Count(),
                 })
                 .OrderByDescending(s => s.Revenue)
@@ -53,7 +56,7 @@ public class ReportsService : IReportsService
                 {
                     WorkerId = g.Key.WorkerId,
                     WorkerName = g.Key.Name,
-                    Revenue = g.Sum(a => a.Service.Price),
+                    Revenue = g.Sum(a => a.ServicePrice),
                     CompletedCount = g.Count(),
                 })
                 .OrderByDescending(w => w.Revenue)

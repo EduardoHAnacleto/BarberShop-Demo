@@ -3,9 +3,11 @@ using BarberShop.Application.DTOs;
 using BarberShop.Application.Interfaces;
 using BarberShop.Application.Services;
 using BarberShop.Domain.Models;
+using BarberShop.Tests.Helpers;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using System.Text.Json;
 
 namespace BarberShop.Tests.Services;
 
@@ -283,6 +285,106 @@ public class CustomersServiceTests
         existing.LastUpdatedAt.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(5));
     }
 
+    // =========================
+    // UPDATE — AN OMITTED DATE OF BIRTH
+    // =========================
+    // CustomerDTO.DateOfBirth defaulted to DateTime.MinValue and the mapping
+    // copied it, so a body without one wrote 0001-01-01 over the customer's.
+    // The client portal's profile form (PUT /api/customers/me) has no date
+    // of birth, so every profile save wiped it. Built from JSON, as the API
+    // binds it, so "left out" is what the portal really sends.
+
+    private static readonly DateTime Born = new(1990, 1, 1);
+
+    private static CustomerDTO FromJson(string json) =>
+        JsonSerializer.Deserialize<CustomerDTO>(
+            json, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+
+    private Customer SetupExistingCustomer()
+    {
+        var existing = MakeCustomer(1);
+        existing.DateOfBirth = Born;
+        _customerRepo
+            .Setup(r => r.GetByIdAsync(
+                1,
+                It.IsAny<System.Linq.Expressions.Expression<Func<Customer, object>>[]>()))
+            .ReturnsAsync(existing);
+        return existing;
+    }
+
+    [Fact]
+    public async Task Update_FromThePortalsProfileForm_KeepsTheDateOfBirth()
+    {
+        var existing = SetupExistingCustomer();
+
+        // pages/my.vue saveProfile: name, email and phone, nothing else.
+        await _sut.Update(1, FromJson(
+            """{ "name": "John Renamed", "email": "john@email.com", "phoneNumber": "11999999999" }"""));
+
+        existing.Name.Should().Be("John Renamed");
+        existing.DateOfBirth.Should().Be(Born);
+    }
+
+    [Fact]
+    public async Task Update_WithADateOfBirth_AppliesIt()
+    {
+        var existing = SetupExistingCustomer();
+
+        await _sut.Update(1, FromJson(
+            """{ "name": "John Doe", "dateOfBirth": "1985-06-15T00:00:00" }"""));
+
+        existing.DateOfBirth.Should().Be(new DateTime(1985, 6, 15));
+    }
+
+    [Fact]
+    public async Task Update_WithAnExplicitNullDateOfBirth_ClearsIt()
+    {
+        // Null is a real value ("not given", as registration stores it), so
+        // a body that says it is applied, unlike one that says nothing.
+        var existing = SetupExistingCustomer();
+
+        await _sut.Update(1, FromJson(
+            """{ "name": "John Doe", "dateOfBirth": null }"""));
+
+        existing.DateOfBirth.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Create_WithoutADateOfBirth_StoresNone()
+    {
+        // Customer defaulted to DateTime.MinValue, so every customer made
+        // without one (each booking through /book) was listed as born on
+        // Jan 01, 0001 and sorted as the oldest.
+        _customerRepo
+            .Setup(r => r.AddAsync(
+                It.IsAny<Customer>(),
+                It.IsAny<System.Linq.Expressions.Expression<Func<Customer, object>>[]>()))
+            .ReturnsAsync((Customer c,
+                System.Linq.Expressions.Expression<Func<Customer, object>>[] _) => c);
+
+        var result = await _sut.Create(FromJson(
+            """{ "name": "John Doe", "email": "john@email.com", "phoneNumber": "11999999999" }"""));
+
+        result.Success.Should().BeTrue();
+        result.Data!.DateOfBirth.Should().BeNull();
+        _customerRepo.Verify(r =>
+            r.AddAsync(
+                It.Is<Customer>(c => c.DateOfBirth == null),
+                It.IsAny<System.Linq.Expressions.Expression<Func<Customer, object>>[]>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public void AnswersCarryTheDateOfBirth_NotWhetherItWasGiven()
+    {
+        // CustomerDTO is also what the customer endpoints answer with.
+        var json = JsonSerializer.Serialize(
+            new CustomerDTO { Name = "John Doe", DateOfBirth = Born },
+            new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+        json.Should().Contain("\"dateOfBirth\"").And.NotContainEquivalentOf("given");
+    }
+
     [Fact]
     public async Task Update_WhenCustomerNotFound_ReturnsSuccessWithNullData()
     {
@@ -384,5 +486,92 @@ public class CustomersServiceTests
 
         result.Success.Should().BeFalse();
         result.Error.Should().Contain("existing appointments");
+    }
+
+    // =========================
+    // CACHE
+    // =========================
+
+    // What the admin customers page went through: a customer is created
+    // while a load of the list is in flight, the push makes the page reload,
+    // and the reload must show the new customer. The in-flight load read the
+    // table before the insert and stores its result after Create has
+    // invalidated; with plain cache-aside the reload got that older list
+    // back for up to ten minutes. The cache is a real (in-memory) one here,
+    // so this also holds only while the "customers:all" key and the
+    // "customers" prefix that Create invalidates line up.
+    [Fact]
+    public async Task GetAllAsync_AfterACreateThatRacedAnInFlightLoad_ShowsTheNewCustomer()
+    {
+        // Arrange
+        var table = new List<Customer> { MakeCustomer(1, "John Doe") };
+        var loads = 0;
+        var firstLoadHasRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirstLoad = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        _customerRepo
+            .Setup(r => r.GetAllAsync(
+                It.IsAny<System.Linq.Expressions.Expression<Func<Customer, bool>>>(),
+                It.IsAny<Func<IQueryable<Customer>, IOrderedQueryable<Customer>>>(),
+                It.IsAny<System.Linq.Expressions.Expression<Func<Customer, object>>[]>()))
+            .Returns(async () =>
+            {
+                var rows = table.ToList();
+                if (Interlocked.Increment(ref loads) == 1)
+                {
+                    firstLoadHasRead.SetResult();
+                    await releaseFirstLoad.Task;
+                }
+                return rows;
+            });
+        _customerRepo
+            .Setup(r => r.AddAsync(
+                It.IsAny<Customer>(),
+                It.IsAny<System.Linq.Expressions.Expression<Func<Customer, object>>[]>()))
+            .Callback((Customer c, System.Linq.Expressions.Expression<Func<Customer, object>>[] _) => table.Add(c))
+            .ReturnsAsync((Customer c,
+                System.Linq.Expressions.Expression<Func<Customer, object>>[] _) => c);
+
+        var sut = new CustomersService(
+            _uow.Object, _mapper, new InMemoryRedisService(), _notifications.Object,
+            NullLogger<CustomersService>.Instance);
+
+        // Act
+        var inFlight = sut.GetAllAsync();
+        await firstLoadHasRead.Task;
+
+        var created = await sut.Create(MakeCustomerDTO("Jane Doe"));
+
+        releaseFirstLoad.SetResult();
+        await inFlight;
+
+        var reload = await sut.GetAllAsync();
+
+        // Assert
+        created.Success.Should().BeTrue();
+        reload.Select(c => c.Name).Should().Equal("John Doe", "Jane Doe");
+    }
+
+    // =========================
+    // AFTER THE COMMIT
+    // =========================
+    [Fact]
+    public async Task Update_WhenSignalRFailsAfterTheCommit_StillSucceeds()
+    {
+        var existing = MakeCustomer(1);
+        _customerRepo
+            .Setup(r => r.GetByIdAsync(
+                1,
+                It.IsAny<System.Linq.Expressions.Expression<Func<Customer, object>>[]>()))
+            .ReturnsAsync(existing);
+        _notifications.Setup(n => n.PublishAsync(It.IsAny<string>(), It.IsAny<string>()))
+            .ThrowsAsync(new InvalidOperationException("SignalR is down"));
+
+        var result = await _sut.Update(1, MakeCustomerDTO("Jane Updated"));
+
+        result.Success.Should().BeTrue();
+        result.Data!.Name.Should().Be("Jane Updated");
+        _uow.Verify(u => u.SaveAsync(), Times.Once);
+        _redis.Verify(r => r.InvalidateByPrefixAsync("customers"), Times.Once);
     }
 }

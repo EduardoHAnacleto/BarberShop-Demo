@@ -6,7 +6,8 @@ public class Worker
     public string Name { get; set; } = null!;
     public ICollection<Service> ProvidedServices { get; set; } = new List<Service>();
     public string PhoneNumber { get; set; } = string.Empty;
-    public DateTime DateOfBirth { get; set; }
+    // Null when it was never given, as on Customer.
+    public DateTime? DateOfBirth { get; set; }
     public string Address { get; set; } = string.Empty;
     public string Email { get; set; } = null!;
     public decimal WagePerHour { get; set; }

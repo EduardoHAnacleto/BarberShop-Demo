@@ -7,6 +7,7 @@ using BarberShop.Domain.Models;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using System.Text.Json;
 
 namespace BarberShop.Tests.Services;
 
@@ -308,6 +309,32 @@ public class WorkingHoursServiceTests
         result.Success.Should().BeFalse();
         result.Error.Should().Contain("BreakEnd must be after BreakStart");
         _uow.Verify(u => u.SaveAsync(), Times.Never);
+    }
+
+    // The day is what a schedule row is (one per day, under a unique index,
+    // named by the route's id), but the mapping took it from the body. A
+    // PUT that left dayOfWeek out made Monday's row Sunday's; one naming
+    // another day moved the row there. Built from JSON, as the API binds it.
+    [Theory]
+    [InlineData("""{ "isOpen": true, "openTime": "10:00:00", "closeTime": "17:00:00" }""")]
+    [InlineData("""{ "dayOfWeek": 2, "isOpen": true, "openTime": "10:00:00", "closeTime": "17:00:00" }""")]
+    public async Task UpdateScheduleAsync_KeepsTheRowOnItsOwnDay(string body)
+    {
+        var existing = MakeSchedule(DayOfWeek.Monday);
+        _scheduleRepo
+            .Setup(r => r.GetByIdAsync(
+                existing.Id,
+                It.IsAny<System.Linq.Expressions.Expression<Func<BusinessSchedule, object>>[]>()))
+            .ReturnsAsync(existing);
+        var dto = JsonSerializer.Deserialize<BusinessScheduleDTO>(
+            body, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+
+        var result = await _sut.UpdateScheduleAsync(existing.Id, dto);
+
+        result.Success.Should().BeTrue();
+        existing.DayOfWeek.Should().Be(DayOfWeek.Monday);
+        existing.OpenTime.Should().Be(new TimeSpan(10, 0, 0), "the rest of the row is still applied");
+        result.Data!.DayOfWeek.Should().Be(DayOfWeek.Monday);
     }
 
     [Fact]

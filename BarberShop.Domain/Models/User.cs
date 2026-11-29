@@ -19,9 +19,9 @@ public class User
     public string? GoogleId { get; set; }
 
     // Opaque revocation token embedded in every JWT as the "stamp" claim.
-    // Rotating it (on logout or credential change) invalidates all tokens
-    // previously issued for this user, even though the JWT itself has a
-    // long expiry.
+    // Rotating it (on logout, a credential or role change, or deactivation)
+    // invalidates all tokens previously issued for this user, even though
+    // the JWT itself has a long expiry.
     public string SecurityStamp { get; set; } = Guid.NewGuid().ToString("N");
 
     // Single-use forgot-password token and its expiry; both null outside an

@@ -36,10 +36,20 @@ public class ReviewsController : ControllerBase
         return user?.CustomerId;
     }
 
+    // Anonymous, so it answers with who wrote each review only to an admin;
+    // see PublicReviewDTO. Shaped after the service's cached read, so that
+    // cache stays one entry for every caller.
     [AllowAnonymous]
     [HttpGet("worker/{workerId:int}")]
     public async Task<IActionResult> GetByWorker(int workerId)
-        => Ok(await _reviewsService.GetByWorkerAsync(workerId));
+    {
+        var reviews = await _reviewsService.GetByWorkerAsync(workerId);
+
+        if (User?.IsInRole("Admin") == true)
+            return Ok(reviews);
+
+        return Ok(reviews.Select(PublicReviewDTO.From).ToList());
+    }
 
     [AllowAnonymous]
     [HttpGet("summary")]

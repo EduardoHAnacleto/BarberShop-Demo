@@ -42,9 +42,15 @@ bash wait-for-api.sh          # Linux / macOS
 
 | Service      | URL                              |
 |-------------|----------------------------------|
-| Swagger UI   | http://localhost:8080/swagger   |
+| API (health) | http://localhost:8080/health    |
 | Grafana      | http://localhost:3000           |
 | Prometheus   | http://localhost:9090           |
+
+> **Swagger UI is not part of the Docker stack.** It publishes every route and
+> model with no authentication of its own, so it is off in Production, which is
+> what `docker compose` runs. To browse it, run the API in Development —
+> `dotnet run --project BarberShop.API`, then open http://localhost:5263/swagger —
+> or set `Swagger__Enabled=true` on the `api` service to switch it on deliberately.
 
 ### Admin Credentials
 ```

@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Diagnostics;
+﻿using BarberShop.Application.Common;
+using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using System.Diagnostics;
 using System.Net;
@@ -18,7 +19,12 @@ public class GlobalExceptionHandler : IExceptionHandler
     {
         var traceId = Activity.Current?.Id ?? context.TraceIdentifier;
 
-        _logger.LogError(exception,
+        // A lost race is not a fault in the API — the request was allowed to
+        // compete and simply arrived second — so it is not logged as one.
+        // Every other exception still is.
+        _logger.Log(
+            exception is ConcurrencyConflictException ? LogLevel.Warning : LogLevel.Error,
+            exception,
             "Unhandled exception. TraceId: {TraceId} | Path: {Path} | Method: {Method}",
             traceId,
             context.Request.Path,
@@ -26,6 +32,17 @@ public class GlobalExceptionHandler : IExceptionHandler
 
         var statusCode = exception switch
         {
+            // UnitOfWork.SaveAsync throws this when SQL Server rejects a
+            // write because another request got there first: the booking key
+            // refusing a duplicate slot, a deadlock victim, an update
+            // conflict. UnitOfWork.RunLockedAsync also throws it when the
+            // lock it waits for never comes. Only AppointmentsService.Create
+            // and CreateRecurring catch it themselves, and not that last
+            // kind; everywhere else (Update, ChangeStatus, DelayAppointments,
+            // ...) it used to fall through to a 500, which tells the client
+            // the server is broken when the right answer is "look again and
+            // retry".
+            ConcurrencyConflictException => HttpStatusCode.Conflict,
             ArgumentException => HttpStatusCode.BadRequest,
             UnauthorizedAccessException => HttpStatusCode.Unauthorized,
             KeyNotFoundException => HttpStatusCode.NotFound,
@@ -51,6 +68,11 @@ public class GlobalExceptionHandler : IExceptionHandler
 
     private static string GetUserFriendlyMessage(Exception exception, HttpStatusCode statusCode)
     {
+        // Worded for the person in front of the screen, who can do something
+        // about it, rather than the generic conflict text below.
+        if (exception is ConcurrencyConflictException)
+            return "Someone else changed this at the same moment. Refresh and try again.";
+
         return statusCode switch
         {
             HttpStatusCode.BadRequest => "The request could not be processed",

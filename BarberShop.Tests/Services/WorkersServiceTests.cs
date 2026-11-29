@@ -355,6 +355,113 @@ public class WorkersServiceTests
         _uow.Verify(u => u.SaveAsync(), Times.Once);
     }
 
+    // =========================
+    // UPDATE — FIELDS THE BODY LEAVES OUT
+    // =========================
+    // ServicesId defaulted to an empty list and DateOfBirth to
+    // DateTime.MinValue, and Update applied both, so a PUT that did not name
+    // them took every service away from the barber (who then vanished from
+    // the booking page) and recorded them as born in year 1. Built from JSON,
+    // as the API binds it, so "left out" is what a client really sends.
+
+    private static readonly DateTime Born = new(1990, 1, 1);
+
+    private static WorkerDTO WorkerFromJson(string json) =>
+        System.Text.Json.JsonSerializer.Deserialize<WorkerDTO>(
+            json, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
+
+    private Worker SetupExistingWorker()
+    {
+        var existing = MakeWorker(1);
+        existing.DateOfBirth = Born;
+        existing.ProvidedServices.Add(new Service { Id = 1, Name = "Haircut", Duration = 30, Price = 25m });
+        _workerRepo
+            .Setup(r => r.GetByIdAsync(
+                1,
+                It.IsAny<System.Linq.Expressions.Expression<Func<Worker, object>>[]>()))
+            .ReturnsAsync(existing);
+        return existing;
+    }
+
+    [Fact]
+    public async Task Update_WhenTheBodyLeavesServicesOut_KeepsTheWorkersServices()
+    {
+        var existing = SetupExistingWorker();
+
+        var result = await _sut.Update(1, WorkerFromJson(
+            """{ "name": "John Renamed Barber", "email": "john@barbershop.com", "wagePerHour": 30 }"""));
+
+        result.Success.Should().BeTrue();
+        existing.Name.Should().Be("John Renamed Barber", "the rest of the body is still applied");
+        existing.ProvidedServices.Select(s => s.Id).Should().Equal(1);
+    }
+
+    [Fact]
+    public async Task Update_WithAnEmptyServicesList_ClearsTheWorkersServices()
+    {
+        var existing = SetupExistingWorker();
+
+        await _sut.Update(1, WorkerFromJson(
+            """{ "name": "John Doe Barber", "wagePerHour": 30, "servicesId": [] }"""));
+
+        existing.ProvidedServices.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Update_WhenTheBodyLeavesTheDateOfBirthOut_KeepsIt()
+    {
+        var existing = SetupExistingWorker();
+
+        await _sut.Update(1, WorkerFromJson(
+            """{ "name": "John Doe Barber", "wagePerHour": 30 }"""));
+
+        existing.DateOfBirth.Should().Be(Born);
+    }
+
+    [Fact]
+    public async Task Update_WithAnExplicitNullDateOfBirth_ClearsIt()
+    {
+        var existing = SetupExistingWorker();
+
+        await _sut.Update(1, WorkerFromJson(
+            """{ "name": "John Doe Barber", "wagePerHour": 30, "dateOfBirth": null }"""));
+
+        existing.DateOfBirth.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Create_WithoutADateOfBirth_StoresNone()
+    {
+        _workerRepo
+            .Setup(r => r.AddAsync(
+                It.IsAny<Worker>(),
+                It.IsAny<System.Linq.Expressions.Expression<Func<Worker, object>>[]>()))
+            .ReturnsAsync((Worker w,
+                System.Linq.Expressions.Expression<Func<Worker, object>>[] _) => w);
+
+        var result = await _sut.Create(WorkerFromJson(
+            """{ "name": "John Doe Barber", "email": "john@barbershop.com", "wagePerHour": 30 }"""));
+
+        result.Success.Should().BeTrue();
+        _workerRepo.Verify(r =>
+            r.AddAsync(
+                It.Is<Worker>(w => w.DateOfBirth == null),
+                It.IsAny<System.Linq.Expressions.Expression<Func<Worker, object>>[]>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public void AnswersKeepServicesIdAnEmptyList_AndDoNotCarryTheFlags()
+    {
+        // WorkerDTO is also what the worker endpoints answer with, and the
+        // frontend's Worker type expects servicesId as an array.
+        var json = System.Text.Json.JsonSerializer.Serialize(
+            new WorkerDTO { Name = "John Doe Barber", Email = "john@barbershop.com" },
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+
+        json.Should().Contain("\"servicesId\":[]").And.NotContainEquivalentOf("given");
+    }
+
     [Fact]
     public async Task Update_WhenWorkerExists_SetsLastUpdatedAt()
     {

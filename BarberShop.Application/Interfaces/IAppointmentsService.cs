@@ -12,7 +12,16 @@ public interface IAppointmentsService
 
     Task<Result<AppointmentResponseDTO>> Create(AppointmentRequestDTO dto);
     Task<Result<RecurringAppointmentResultDTO>> CreateRecurring(RecurringAppointmentRequestDTO dto);
-    Task<Result<AppointmentResponseDTO>> Update(int id, AppointmentRequestDTO dto);
+    /// <param name="isStaff">
+    /// True for an admin or the booking's assigned worker, who may change
+    /// anything on it. False — the booking's own customer — takes only the
+    /// new time and the notes from the body; the stored status, customer,
+    /// worker and service stand whatever it says. A customer may PUT their
+    /// booking to reschedule it, not to mark it Completed or to move it onto
+    /// another customer's record. The controller passes
+    /// IAppointmentAccessService.CanChangeStatusAsync.
+    /// </param>
+    Task<Result<AppointmentResponseDTO>> Update(int id, AppointmentRequestDTO dto, bool isStaff);
     Task<Result<AppointmentResponseDTO>> ChangeStatus(int id, Status status);
     Task<Result<AppointmentResponseDTO>> Delete(int id);
 

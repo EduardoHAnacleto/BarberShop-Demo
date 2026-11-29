@@ -59,7 +59,7 @@ BEGIN
     CREATE TABLE [dbo].[Workers] (
         [WorkerId]          INT            NOT NULL IDENTITY(1,1),
         [WorkerName]        NVARCHAR(100)  NOT NULL,
-        [WorkerDateOfBirth] DATETIME2      NOT NULL,
+        [WorkerDateOfBirth] DATETIME2      NULL,
         [WorkerAddress]     NVARCHAR(200)  NOT NULL DEFAULT '',
         [WorkerPosition]    NVARCHAR(100)  NOT NULL DEFAULT '',
         [WorkerPhoneNumber] NVARCHAR(20)   NOT NULL DEFAULT '',
@@ -189,6 +189,7 @@ BEGIN
         [AppointmentCustomerId]   INT            NOT NULL,
         [AppointmentServiceId]    INT            NOT NULL,
         [AppointmentScheduledFor] DATETIME2      NOT NULL,
+        [AppointmentServicePrice] DECIMAL(10,2)  NOT NULL DEFAULT 0,
         [AppointmentStatus]       INT            NOT NULL DEFAULT 0,
         [AppointmentCompletedAt]  DATETIME2      NULL,
         [AppointmentExtraDetails] NVARCHAR(500)  NOT NULL DEFAULT '',
@@ -385,6 +386,95 @@ IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'IX_Appointments_Scheduled
         ON [dbo].[Appointments] ([AppointmentScheduledFor]);
 GO
 
+-- ---------------------------------------------------------------------------
+-- Appointments.AppointmentServicePrice — the price charged, stored per booking
+--
+-- Revenue used to be summed from Services.ServicePrice, the price as it is
+-- today, so raising the price of a haircut rewrote every haircut ever
+-- completed and last quarter's reported revenue moved. The booking now carries
+-- what it was worth when it was made.
+--
+-- For a database that already has the table: add the column, then fill the
+-- existing rows from the current price list. That is the best available
+-- estimate of what was charged — the old figures were computed that way, so
+-- nothing moves at the moment of the change; it only stops moving afterwards.
+--
+-- The UPDATE goes through EXEC on purpose. SQL Server compiles a batch as a
+-- unit, so an UPDATE naming a column that the ALTER above it adds fails on
+-- "Invalid column name" — the column does not exist yet at compile time.
+-- EXEC compiles its string when it runs, by which point it does.
+-- ---------------------------------------------------------------------------
+IF NOT EXISTS (
+    SELECT * FROM sys.columns
+    WHERE object_id = OBJECT_ID(N'[dbo].[Appointments]')
+      AND name = 'AppointmentServicePrice')
+BEGIN
+    ALTER TABLE [dbo].[Appointments]
+        ADD [AppointmentServicePrice] DECIMAL(10,2) NOT NULL
+            CONSTRAINT [DF_Appointments_ServicePrice] DEFAULT (0);
+
+    EXEC('UPDATE a SET a.[AppointmentServicePrice] = s.[ServicePrice]
+          FROM [dbo].[Appointments] a
+          INNER JOIN [dbo].[Services] s ON s.[ServiceId] = a.[AppointmentServiceId];');
+END
+GO
+
+-- Filtered indexes require this SET option; without it CREATE INDEX fails,
+-- and so does every later INSERT, UPDATE or DELETE on the table once the
+-- index exists. sqlcmd runs with it OFF unless started with -I.
+SET QUOTED_IDENTIFIER ON;
+GO
+
+-- ---------------------------------------------------------------------------
+-- At most one active booking per worker per start time.
+--
+-- The backstop, not the main guard. AppointmentsService reads "is this
+-- slot free" and then inserts, and it does both while holding an
+-- application lock on the worker (sp_getapplock, see
+-- UnitOfWork.RunLockedAsync), so two bookings for one worker are checked
+-- one after the other and cannot both pass. That is what stops overlaps
+-- (60 minutes at 10:00, 30 at 10:30), which no index can express.
+--
+-- This index catches what bypasses the lock. Every write in
+-- AppointmentsService that puts a booking on a calendar takes it (a
+-- booking, a recurring series, a reschedule, a delay, reactivating a
+-- cancelled booking), so what is left is a hand-written UPDATE, or a write
+-- path added later that forgets to. Two active bookings for the same worker
+-- at the same start time still cannot both land. Filtered to the live
+-- statuses so a cancelled (3) or deleted (4) booking releases the slot.
+--
+-- Neither is a serializable transaction around the check and the insert,
+-- which was tried first: its range locks were wide enough that bookings for
+-- different times of the same worker deadlocked each other.
+--
+-- A database that already holds two active bookings for the same worker and
+-- start time (the race this index exists to stop) cannot take the index, and
+-- CREATE UNIQUE INDEX would fail on the duplicate key. That is checked first
+-- and reported in plain words, and the script stops rather than guess: which
+-- of two customers keeps the slot is the shop's decision, not a script's.
+-- Run it with sqlcmd -b (docker-compose.yml does), or an error here scrolls
+-- past and the rest of the script carries on as if all were well.
+-- ---------------------------------------------------------------------------
+IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'UX_Appointments_Worker_ScheduledFor_Active')
+BEGIN
+    IF EXISTS (
+        SELECT 1
+        FROM [dbo].[Appointments]
+        WHERE [AppointmentStatus] IN (0, 1)
+        GROUP BY [AppointmentWorkerId], [AppointmentScheduledFor]
+        HAVING COUNT(*) > 1)
+    BEGIN
+        RAISERROR(N'Cannot create UX_Appointments_Worker_ScheduledFor_Active: some workers have more than one active (Scheduled or OnGoing) appointment at the same start time. This script will not choose which booking to keep. List them with: SELECT AppointmentWorkerId, AppointmentScheduledFor, COUNT(*) FROM dbo.Appointments WHERE AppointmentStatus IN (0, 1) GROUP BY AppointmentWorkerId, AppointmentScheduledFor HAVING COUNT(*) > 1; then cancel (status 3) or move the extra bookings and run this script again.', 16, 1);
+    END
+    ELSE
+    BEGIN
+        CREATE UNIQUE INDEX [UX_Appointments_Worker_ScheduledFor_Active]
+            ON [dbo].[Appointments] ([AppointmentWorkerId], [AppointmentScheduledFor])
+            WHERE [AppointmentStatus] IN (0, 1);
+    END
+END
+GO
+
 IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'IX_Reviews_WorkerId')
     CREATE INDEX [IX_Reviews_WorkerId]
         ON [dbo].[Reviews] ([ReviewWorkerId]);
@@ -398,6 +488,36 @@ GO
 IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'IX_Appointments_Status')
     CREATE INDEX [IX_Appointments_Status]
         ON [dbo].[Appointments] ([AppointmentStatus]);
+GO
+
+-- ---------------------------------------------------------------------------
+-- A date of birth that was never given is NULL, not 0001-01-01.
+--
+-- Customer defaulted to DateTime.MinValue, and Worker's column could not be
+-- NULL, so a customer or a barber saved without a date of birth was stored as
+-- born on 0001-01-01. The admin listed them as born in year 1, sorted them as
+-- the oldest, and the CSV export carried the date. Every customer made by a
+-- booking through /book was one of them.
+--
+-- For a database that already has the tables: let the worker column hold
+-- NULL, then turn the year-1 dates of both into NULL. The UPDATE is a batch
+-- of its own after the ALTER, for the same compile-time reason as the price
+-- column above. Safe to run again: nothing is left to change the second time.
+-- ---------------------------------------------------------------------------
+IF EXISTS (
+    SELECT * FROM sys.columns
+    WHERE object_id = OBJECT_ID(N'[dbo].[Workers]')
+      AND name = 'WorkerDateOfBirth'
+      AND is_nullable = 0)
+BEGIN
+    ALTER TABLE [dbo].[Workers] ALTER COLUMN [WorkerDateOfBirth] DATETIME2 NULL;
+END
+GO
+
+UPDATE [dbo].[Workers] SET [WorkerDateOfBirth] = NULL
+WHERE [WorkerDateOfBirth] = '0001-01-01';
+UPDATE [dbo].[Customers] SET [CustomerDateOfBirth] = NULL
+WHERE [CustomerDateOfBirth] = '0001-01-01';
 GO
 
 -- =============================================

@@ -67,22 +67,25 @@ public class AppointmentRepository : GenericRepository<Appointment>, IAppointmen
         return appointments;
     }
 
+    // Through Update, not DbSet.Update, so that only the status and the date
+    // are written: a delete saved from a copy read before someone moved the
+    // booking must not move it back. See GenericRepository.Update.
     public Task VirtualDelete(Appointment obj)
     {
         obj.Status = Status.Deleted;
         obj.CompletedAt = DateTime.UtcNow;
-        _context.Appointments.Update(obj);
+        Update(obj);
         return Task.CompletedTask;
     }
 
-    public async Task<List<Appointment>> VirtualDeleteRange(List<Appointment> appointments)
+    public Task<List<Appointment>> VirtualDeleteRange(List<Appointment> appointments)
     {
         foreach (var appointment in appointments)
         {
             appointment.Status = Status.Cancelled;
             appointment.CompletedAt = DateTime.UtcNow;
+            Update(appointment);
         }
-        _context.UpdateRange(appointments);
-        return appointments;
+        return Task.FromResult(appointments);
     }
 }

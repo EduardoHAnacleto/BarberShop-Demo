@@ -21,6 +21,24 @@ public class WorkersController : ControllerBase
         _availabilityService = availabilityService;
     }
 
+    // Only an admin sees a worker's personal data: email, phone, address,
+    // date of birth and wage. Everyone else — anonymous visitors, customers,
+    // the workers themselves — gets PublicWorkerDTO, which is all the landing
+    // page and the booking flow read. These reads used to send WorkerDTO to
+    // anyone who asked.
+    //
+    // Shaped here, after the service has answered, and not in the service's
+    // cached list: that list keeps holding the full DTO, so an admin and an
+    // anonymous visitor read the same cache entry and only what goes on the
+    // wire differs.
+    private bool CallerIsAdmin => User?.IsInRole("Admin") == true;
+
+    private object ForCaller(WorkerDTO worker) =>
+        CallerIsAdmin ? worker : PublicWorkerDTO.From(worker);
+
+    private object ForCaller(List<WorkerDTO> workers) =>
+        CallerIsAdmin ? workers : workers.Select(PublicWorkerDTO.From).ToList();
+
     // Bookable "HH:mm" start times for a worker on a day for a given service.
     // Computed server-side (schedule, break, closures, existing bookings,
     // service duration fit, same-day lead time) so the booking UI no longer
@@ -39,13 +57,21 @@ public class WorkersController : ControllerBase
     public async Task<IActionResult> GetAll()
     {
         var result = await _workerService.GetAllAsync();
-        return Ok(result);
+        return Ok(ForCaller(result));
     }
 
     [AllowAnonymous]
     [HttpGet("all/paged")]
     public async Task<IActionResult> GetAllPaged([FromQuery] PaginationParams pagination)
-    => Ok(await _workerService.GetAllAsync(pagination));
+    {
+        var page = await _workerService.GetAllAsync(pagination);
+
+        if (CallerIsAdmin)
+            return Ok(page);
+
+        return Ok(PagedResult<PublicWorkerDTO>.Create(
+            page.Items.Select(PublicWorkerDTO.From).ToList(), page.TotalCount, pagination));
+    }
 
     [AllowAnonymous]
     [HttpGet("{id:int}")]
@@ -56,7 +82,7 @@ public class WorkersController : ControllerBase
         if (result == null)
             return NotFound();
 
-        return Ok(result);
+        return Ok(ForCaller(result));
     }
 
     [Authorize(Roles = "Admin")]
@@ -125,6 +151,7 @@ public class WorkersController : ControllerBase
         if (result == null || !result.Any())
             return NotFound();
 
-        return Ok(result);
+        // The booking flow's roster: the same personal data, by another route.
+        return Ok(ForCaller(result));
     }
 }

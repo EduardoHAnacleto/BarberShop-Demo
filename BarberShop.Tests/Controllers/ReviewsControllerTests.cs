@@ -37,16 +37,71 @@ public class ReviewsControllerTests
     // GET /api/reviews/worker/{id}
     // =========================
 
-    [Fact]
-    public async Task GetByWorker_ReturnsServiceResult()
+    private static ReviewResponseDTO MakeReview() => new()
     {
-        _reviews.Setup(r => r.GetByWorkerAsync(3))
-            .ReturnsAsync([new ReviewResponseDTO { Id = 1, WorkerId = 3 }]);
+        Id = 1,
+        AppointmentId = 40,
+        CustomerId = 12,
+        CustomerName = "Jane Doe",
+        WorkerId = 3,
+        WorkerName = "John Barber",
+        ServiceName = "Haircut",
+        Rating = 5,
+        Comment = "Great cut",
+    };
+
+    // null: anonymous. Otherwise a signed-in caller with that role.
+    private void SetCallerRole(string? role)
+    {
+        var identity = role is null
+            ? new ClaimsIdentity()
+            : new ClaimsIdentity(
+                [new Claim(ClaimTypes.NameIdentifier, "1"), new Claim(ClaimTypes.Role, role)], "TestAuth");
+        _sut.ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(identity) },
+        };
+    }
+
+    // The property names the client receives, as MVC serializes the value.
+    private static List<string> SerializedFields(IActionResult result)
+    {
+        var ok = result.Should().BeOfType<OkObjectResult>().Subject;
+        var json = System.Text.Json.JsonSerializer.Serialize(
+            ok.Value, ok.Value!.GetType(),
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        var list = System.Text.Json.Nodes.JsonNode.Parse(json)!.AsArray();
+        return list.Should().ContainSingle().Subject!.AsObject().Select(p => p.Key).ToList();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Client")]
+    [InlineData("User")]
+    public async Task GetByWorker_ForAnyoneButAnAdmin_DoesNotSayWhoWroteTheReview(string? role)
+    {
+        // Anonymous endpoint: it used to give anyone every reviewer's full
+        // name and customer id.
+        _reviews.Setup(r => r.GetByWorkerAsync(3)).ReturnsAsync([MakeReview()]);
+        SetCallerRole(role);
+
+        var fields = SerializedFields(await _sut.GetByWorker(3));
+
+        fields.Should().NotContain(["customerName", "customerId", "appointmentId"]);
+        fields.Should().Contain(["id", "workerId", "workerName", "serviceName", "rating", "comment", "createdAt"]);
+    }
+
+    [Fact]
+    public async Task GetByWorker_ForAnAdmin_ReturnsTheFullReview()
+    {
+        _reviews.Setup(r => r.GetByWorkerAsync(3)).ReturnsAsync([MakeReview()]);
+        SetCallerRole("Admin");
 
         var result = await _sut.GetByWorker(3);
 
         var ok = result.Should().BeOfType<OkObjectResult>().Subject;
-        ok.Value.Should().BeOfType<List<ReviewResponseDTO>>().Which.Should().HaveCount(1);
+        ok.Value.Should().BeOfType<List<ReviewResponseDTO>>()
+            .Which.Should().ContainSingle().Which.CustomerName.Should().Be("Jane Doe");
     }
 
     // =========================

@@ -10,6 +10,20 @@ public class Appointment
     public Service Service { get; set; }
     public int ServiceId { get; set; }
     public DateTime ScheduledFor { get; set; }
+
+    /// <summary>
+    /// What this booking is worth, copied from the service when the booking is
+    /// made, and not read from the service again.
+    ///
+    /// Revenue used to be summed from Service.Price — the price as it is
+    /// *today* — so raising the price of a haircut rewrote every haircut ever
+    /// completed, and last quarter's figures moved. Reports are history, and
+    /// history does not change because a price list did.
+    ///
+    /// Re-snapshotted only if the booking is moved to a different service,
+    /// since it is then a different thing being sold.
+    /// </summary>
+    public decimal ServicePrice { get; set; }
     public Status Status { get; set; }
     public DateTime? CompletedAt { get; set; }
     public string ExtraDetails { get; set; } = string.Empty;

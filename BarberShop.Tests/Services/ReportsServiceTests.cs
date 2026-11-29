@@ -32,6 +32,12 @@ public class ReportsServiceTests
     private static Service MakeService(int id, string name, decimal price) =>
         new() { Id = id, Name = name, Price = price, Duration = 30 };
 
+    // Appointments below set ServicePrice as well as Service. That is not
+    // belt-and-braces: the reports read Appointment.ServicePrice, the price
+    // stored on the booking, and ignore Service.Price entirely. An appointment
+    // built without it is worth nothing, which is what the service would also
+    // report for a row written before the column existed.
+
     private void SetupAppointments(List<Appointment> appointments)
     {
         _appointmentRepo
@@ -65,9 +71,9 @@ public class ReportsServiceTests
         var service = MakeService(1, "Haircut", 25.00m);
 
         SetupAppointments([
-            new() { Id = 1, Worker = worker, WorkerId = 1, Service = service, ServiceId = 1, Status = Status.Completed, ScheduledFor = Now.AddDays(-1) },
-            new() { Id = 2, Worker = worker, WorkerId = 1, Service = service, ServiceId = 1, Status = Status.Scheduled, ScheduledFor = Now.AddDays(1) },
-            new() { Id = 3, Worker = worker, WorkerId = 1, Service = service, ServiceId = 1, Status = Status.Cancelled, ScheduledFor = Now.AddDays(-2) },
+            new() { Id = 1, Worker = worker, WorkerId = 1, Service = service, ServiceId = 1, ServicePrice = service.Price, Status = Status.Completed, ScheduledFor = Now.AddDays(-1) },
+            new() { Id = 2, Worker = worker, WorkerId = 1, Service = service, ServiceId = 1, ServicePrice = service.Price, Status = Status.Scheduled, ScheduledFor = Now.AddDays(1) },
+            new() { Id = 3, Worker = worker, WorkerId = 1, Service = service, ServiceId = 1, ServicePrice = service.Price, Status = Status.Cancelled, ScheduledFor = Now.AddDays(-2) },
         ]);
 
         var result = await _sut.GetSummaryAsync();
@@ -85,8 +91,8 @@ public class ReportsServiceTests
         var service = MakeService(1, "Haircut", 25.00m);
 
         SetupAppointments([
-            new() { Id = 1, Worker = worker, WorkerId = 1, Service = service, ServiceId = 1, Status = Status.Completed, ScheduledFor = Now.AddDays(-5) },
-            new() { Id = 2, Worker = worker, WorkerId = 1, Service = service, ServiceId = 1, Status = Status.Completed, ScheduledFor = Now.AddDays(-45) },
+            new() { Id = 1, Worker = worker, WorkerId = 1, Service = service, ServiceId = 1, ServicePrice = service.Price, Status = Status.Completed, ScheduledFor = Now.AddDays(-5) },
+            new() { Id = 2, Worker = worker, WorkerId = 1, Service = service, ServiceId = 1, ServicePrice = service.Price, Status = Status.Completed, ScheduledFor = Now.AddDays(-45) },
         ]);
 
         var result = await _sut.GetSummaryAsync();
@@ -107,9 +113,9 @@ public class ReportsServiceTests
 
         var appointments = new List<Appointment>();
         for (var i = 0; i < completedCount; i++)
-            appointments.Add(new Appointment { Id = appointments.Count + 1, Worker = worker, WorkerId = 1, Service = service, ServiceId = 1, Status = Status.Completed, ScheduledFor = Now });
+            appointments.Add(new Appointment { Id = appointments.Count + 1, Worker = worker, WorkerId = 1, Service = service, ServiceId = 1, ServicePrice = service.Price, Status = Status.Completed, ScheduledFor = Now });
         for (var i = 0; i < cancelledCount; i++)
-            appointments.Add(new Appointment { Id = appointments.Count + 1, Worker = worker, WorkerId = 1, Service = service, ServiceId = 1, Status = Status.Cancelled, ScheduledFor = Now });
+            appointments.Add(new Appointment { Id = appointments.Count + 1, Worker = worker, WorkerId = 1, Service = service, ServiceId = 1, ServicePrice = service.Price, Status = Status.Cancelled, ScheduledFor = Now });
 
         SetupAppointments(appointments);
 
@@ -126,9 +132,9 @@ public class ReportsServiceTests
         var beard = MakeService(2, "Beard Trim", 15.00m);
 
         SetupAppointments([
-            new() { Id = 1, Worker = worker, WorkerId = 1, Service = haircut, ServiceId = 1, Status = Status.Completed, ScheduledFor = Now },
-            new() { Id = 2, Worker = worker, WorkerId = 1, Service = haircut, ServiceId = 1, Status = Status.Completed, ScheduledFor = Now },
-            new() { Id = 3, Worker = worker, WorkerId = 1, Service = beard, ServiceId = 2, Status = Status.Completed, ScheduledFor = Now },
+            new() { Id = 1, Worker = worker, WorkerId = 1, Service = haircut, ServiceId = 1, ServicePrice = haircut.Price, Status = Status.Completed, ScheduledFor = Now },
+            new() { Id = 2, Worker = worker, WorkerId = 1, Service = haircut, ServiceId = 1, ServicePrice = haircut.Price, Status = Status.Completed, ScheduledFor = Now },
+            new() { Id = 3, Worker = worker, WorkerId = 1, Service = beard, ServiceId = 2, ServicePrice = beard.Price, Status = Status.Completed, ScheduledFor = Now },
         ]);
 
         var result = await _sut.GetSummaryAsync();
@@ -149,9 +155,9 @@ public class ReportsServiceTests
         var service = MakeService(1, "Haircut", 25.00m);
 
         SetupAppointments([
-            new() { Id = 1, Worker = james, WorkerId = 1, Service = service, ServiceId = 1, Status = Status.Completed, ScheduledFor = Now },
-            new() { Id = 2, Worker = olivia, WorkerId = 2, Service = service, ServiceId = 1, Status = Status.Completed, ScheduledFor = Now },
-            new() { Id = 3, Worker = olivia, WorkerId = 2, Service = service, ServiceId = 1, Status = Status.Completed, ScheduledFor = Now },
+            new() { Id = 1, Worker = james, WorkerId = 1, Service = service, ServiceId = 1, ServicePrice = service.Price, Status = Status.Completed, ScheduledFor = Now },
+            new() { Id = 2, Worker = olivia, WorkerId = 2, Service = service, ServiceId = 1, ServicePrice = service.Price, Status = Status.Completed, ScheduledFor = Now },
+            new() { Id = 3, Worker = olivia, WorkerId = 2, Service = service, ServiceId = 1, ServicePrice = service.Price, Status = Status.Completed, ScheduledFor = Now },
         ]);
 
         var result = await _sut.GetSummaryAsync();
@@ -171,7 +177,7 @@ public class ReportsServiceTests
         for (var i = 1; i <= 7; i++)
         {
             var service = MakeService(i, $"Service {i}", i * 10.00m);
-            appointments.Add(new Appointment { Id = i, Worker = worker, WorkerId = 1, Service = service, ServiceId = i, Status = Status.Completed, ScheduledFor = Now });
+            appointments.Add(new Appointment { Id = i, Worker = worker, WorkerId = 1, Service = service, ServiceId = i, ServicePrice = service.Price, Status = Status.Completed, ScheduledFor = Now });
         }
         SetupAppointments(appointments);
 
@@ -181,4 +187,37 @@ public class ReportsServiceTests
         // Highest-priced services (Service 7 downwards) should be first.
         result.TopServicesByRevenue[0].ServiceName.Should().Be("Service 7");
     }
+
+    [Fact]
+    public async Task GetSummaryAsync_WhenServicePriceChangesLater_PastRevenueDoesNotMove()
+    {
+        // The reason ServicePrice is stored on the booking at all.
+        //
+        // One completed haircut at 25. The shop then doubles its price. The
+        // haircut that was sold for 25 is still worth 25 — reported revenue is
+        // history, and raising a price today cannot reach back and change what
+        // last month earned. Summing Service.Price, as this used to, made
+        // every past figure move the moment the price list did.
+        var worker = MakeWorker(1, "James Carter");
+        var service = MakeService(1, "Haircut", 25.00m);
+
+        SetupAppointments([
+            new()
+            {
+                Id = 1, Worker = worker, WorkerId = 1, Service = service, ServiceId = 1,
+                ServicePrice = 25.00m, Status = Status.Completed, ScheduledFor = Now.AddDays(-1),
+            },
+        ]);
+
+        // The price list moves after the fact.
+        service.Price = 50.00m;
+
+        var result = await _sut.GetSummaryAsync();
+
+        result.TotalRevenue.Should().Be(25.00m);
+        result.RevenueLast30Days.Should().Be(25.00m);
+        result.TopServicesByRevenue[0].Revenue.Should().Be(25.00m);
+        result.TopWorkersByRevenue[0].Revenue.Should().Be(25.00m);
+    }
 }
+

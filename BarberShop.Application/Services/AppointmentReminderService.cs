@@ -71,6 +71,11 @@ public class AppointmentReminderService : IAppointmentReminderService
                 <p>See you soon!</p>
                 """);
 
+            // Saves the reminder column and nothing else. The emails take
+            // seconds, and in that time staff may have delayed or cancelled
+            // this booking; saving the whole row from the copy loaded above
+            // put the old time back, or made the cancelled booking Scheduled
+            // again. See GenericRepository.Update.
             markSent(appointment);
             _uow.Appointments.Update(appointment);
         }

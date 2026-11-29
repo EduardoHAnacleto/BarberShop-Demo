@@ -48,7 +48,7 @@ public class WorkersService : BaseService, IWorkersService
         IMapper mapper,
         IRedisService redis,
         INotificationPublisher notifications,
-        ILogger<WorkersService> logger) : base(redis, notifications)
+        ILogger<WorkersService> logger) : base(redis, notifications, logger)
     {
         _uow = uow;
         _mapper = mapper;
@@ -225,20 +225,25 @@ public class WorkersService : BaseService, IWorkersService
         _mapper.Map(dto, worker);
         worker.LastUpdatedAt = DateTime.UtcNow;
 
-        // Sync ProvidedServices: clear existing, then re-add from ServicesId list.
+        // Sync ProvidedServices: clear existing, then re-add from ServicesId list —
+        // only when the body named the list (see WorkerDTO.ServicesId); one that
+        // leaves it out keeps the worker's services.
         // Do NOT call _uow.Workers.Update(worker) — the entity is already tracked from
         // GetByIdAsync. Calling Update() re-traverses the navigation graph and produces
         // conflicting Added/Deleted states for the WorkersService shadow join entries,
         // causing a primary-key conflict on SaveChanges.
-        worker.ProvidedServices.Clear();
-        foreach (var serviceId in dto.ServicesId)
+        if (dto.ServicesIdGiven)
         {
-            var service = await _uow.Services.GetByIdAsync(serviceId);
-            if (service != null)
-                worker.ProvidedServices.Add(service);
-            else
-                _logger.LogWarning(
-                    "ServiceId {ServiceId} not found during worker update — skipping", serviceId);
+            worker.ProvidedServices.Clear();
+            foreach (var serviceId in dto.ServicesId)
+            {
+                var service = await _uow.Services.GetByIdAsync(serviceId);
+                if (service != null)
+                    worker.ProvidedServices.Add(service);
+                else
+                    _logger.LogWarning(
+                        "ServiceId {ServiceId} not found during worker update — skipping", serviceId);
+            }
         }
 
         await _uow.SaveAsync();

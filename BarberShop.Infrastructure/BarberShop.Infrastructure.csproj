@@ -11,6 +11,13 @@
     <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.7" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.7" />
     <PackageReference Include="StackExchange.Redis" Version="2.12.14" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.13" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- UnitOfWork.EnsureLockGranted: how sp_getapplock's return code is read
+         is tested without a database. -->
+    <InternalsVisibleTo Include="BarberShop.Tests" />
   </ItemGroup>
 
   <PropertyGroup>

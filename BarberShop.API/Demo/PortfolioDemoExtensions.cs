@@ -3,7 +3,6 @@ using BarberShop.Application.Interfaces;
 using BarberShop.Application.Services;
 using BarberShop.Infrastructure.Data;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.AspNetCore.HttpOverrides;
 using Swashbuckle.AspNetCore.SwaggerGen;
 
 namespace BarberShop.API.Demo;
@@ -51,18 +50,6 @@ public static class PortfolioDemoExtensions
                 // PortfolioHub, which embeds the demo.
                 "http://localhost:3010", "http://127.0.0.1:3010",
             ];
-    }
-
-    // Behind Cloudflare Tunnel the request reaches the API from cloudflared on
-    // the docker network. Trusting the private ranges makes X-Forwarded-For /
-    // -Proto effective, so RemoteIpAddress is the visitor (per-visitor auth
-    // rate limit instead of one bucket for everybody) and the scheme is https.
-    // ForwardLimit stays 1: only the hop added by the trusted proxy counts.
-    public static void TrustPrivateNetworkProxies(ForwardedHeadersOptions options)
-    {
-        options.KnownIPNetworks.Add(System.Net.IPNetwork.Parse("10.0.0.0/8"));
-        options.KnownIPNetworks.Add(System.Net.IPNetwork.Parse("172.16.0.0/12"));
-        options.KnownIPNetworks.Add(System.Net.IPNetwork.Parse("192.168.0.0/16"));
     }
 
     public static void AddPortfolioDatabase(this IServiceCollection services, IConfiguration configuration)

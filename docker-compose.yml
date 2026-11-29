@@ -10,8 +10,11 @@ services:
       SA_PASSWORD: "${SA_PASSWORD}"
       ACCEPT_EULA: "Y"
       MSSQL_PID: "Express"
+    # Loopback only, like the api port below. Published on every interface,
+    # the database answered to sa from anywhere on the LAN. Tools on this
+    # host still connect to localhost,1433; the containers use sqlserver:1433.
     ports:
-      - "1433:1433"
+      - "127.0.0.1:1433:1433"
     volumes:
       - sqlserver_data:/var/opt/mssql
     healthcheck:
@@ -42,6 +45,11 @@ services:
         condition: service_healthy
     volumes:
       - ./database/schema.sql:/schema.sql
+    # -b: stop at the first error and exit non-zero. Without it sqlcmd prints
+    # the error, runs the rest of the script and exits 0, so the api (which
+    # waits for service_completed_successfully) started against a schema that
+    # was missing whatever had failed — the booking key, for one, when the
+    # data already broke it.
     command:
       [
       "/opt/mssql-tools18/bin/sqlcmd",
@@ -50,6 +58,7 @@ services:
       "-P", "${SA_PASSWORD}",
       "-i", "/schema.sql",
       "-C",
+      "-b",
       "-l", "30"
       ]
     environment:
@@ -62,8 +71,11 @@ services:
   redis:
     image: redis:7-alpine
     container_name: barbershop-redis
+    # Loopback only: this Redis has no password, so a port open to the LAN
+    # let anyone read or rewrite the cache (cached lists, security stamps).
+    # localhost:6379 still works on this host; the api uses redis:6379.
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -87,8 +99,18 @@ services:
       timeout: 10s
       retries: 5
       start_period: 20s
+    # Loopback only. The API believes X-Forwarded-For from any peer in the
+    # private ranges (ForwardedHeadersSetup), because the reverse proxy in
+    # front of it reaches it from a Docker network whose address is not
+    # fixed. Published on every interface, the port let any machine on the
+    # LAN connect directly, from a private address (its own, or Docker's
+    # gateway), so its own X-Forwarded-For was believed too: a made-up
+    # client address per request, and a fresh auth rate-limit bucket with
+    # each one. Tools on this host (the frontend dev server, Playwright,
+    # curl) still reach http://localhost:8080, and containers on the
+    # network still reach api:8080.
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     environment:
       - ASPNETCORE_ENVIRONMENT=Production
       - ASPNETCORE_URLS=http://+:8080
@@ -114,8 +136,11 @@ services:
   prometheus:
     image: prom/prometheus:latest
     container_name: barbershop-prometheus
+    # Loopback only, as are Loki's and Tempo's below: none of them asks for
+    # a login, and each accepts writes (remote-write metrics, pushed logs,
+    # OTLP traces) from whoever can reach it. Still open on localhost.
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     volumes:
       - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
       - prometheus_data:/prometheus
@@ -134,7 +159,7 @@ services:
     container_name: barbershop-loki
     user: "0"
     ports:
-      - "3100:3100"
+      - "127.0.0.1:3100:3100"
     volumes:
       - ./observability/loki/loki.yml:/etc/loki/loki.yml
       - loki_data:/var/loki
@@ -149,9 +174,9 @@ services:
     container_name: barbershop-tempo
     user: "0"
     ports:
-      - "3200:3200"
-      - "4317:4317"
-      - "4318:4318"
+      - "127.0.0.1:3200:3200"
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
     volumes:
       - ./observability/tempo/tempo.yml:/etc/tempo/tempo.yml
       - tempo_data:/var/tempo
@@ -164,8 +189,11 @@ services:
   grafana:
     image: grafana/grafana:latest
     container_name: barbershop-grafana
+    # Loopback only: this Grafana signs everyone in as an anonymous Admin,
+    # so a port open to the LAN made anyone on it an admin of the dashboards
+    # and their data sources. http://localhost:3000 here works as before.
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       - GF_AUTH_ANONYMOUS_ENABLED=true
       - GF_AUTH_ANONYMOUS_ORG_ROLE=Admin

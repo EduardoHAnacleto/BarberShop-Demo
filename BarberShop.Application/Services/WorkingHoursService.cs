@@ -29,7 +29,7 @@ public class WorkingHoursService : BaseService, IWorkingHoursService
         IMapper mapper,
         IRedisService redis,
         INotificationPublisher notifications,
-        ILogger<WorkingHoursService> logger) : base(redis, notifications)
+        ILogger<WorkingHoursService> logger) : base(redis, notifications, logger)
     {
         _uow = uow;
         _mapper = mapper;

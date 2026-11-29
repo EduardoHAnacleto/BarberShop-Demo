@@ -33,7 +33,7 @@ docker compose up -d --build
 
 | Service        | URL                                        | Description                  |
 |---------------|--------------------------------------------|------------------------------|
-| **API**        | http://localhost:8080/swagger              | REST API + Swagger UI        |
+| **API**        | http://localhost:8080/health               | REST API (health check)      |
 | **Grafana**    | http://localhost:3000                      | Dashboards (no login needed) |
 | **Prometheus** | http://localhost:9090                      | Metrics scraping             |
 | **Tempo**      | http://localhost:3200                      | Distributed tracing          |
@@ -47,7 +47,14 @@ Email:    admin@barbershop.com
 Password: Admin@123
 ```
 
-Use `POST /api/auth/login` to get a JWT token, then click **Authorize** in Swagger.
+Use `POST /api/auth/login` to get a JWT token, then send it on later requests as
+`Authorization: Bearer <token>`.
+
+Swagger UI is not served by this stack: it runs in Production, where Swagger is
+off because it would publish the whole API surface to anyone. To browse the API
+in Swagger, run it in Development (`dotnet run --project BarberShop.API`, then
+http://localhost:5263/swagger, where **Authorize** takes the token), or set
+`Swagger__Enabled=true` on the `api` service in `docker-compose.yml`.
 
 ---
 

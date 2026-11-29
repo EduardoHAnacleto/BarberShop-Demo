@@ -73,6 +73,11 @@ namespace BarberShop.Infrastructure.Migrations
                         .HasColumnType("int")
                         .HasColumnName("AppointmentServiceId");
 
+                    b.Property<decimal>("ServicePrice")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("decimal(10,2)")
+                        .HasColumnName("AppointmentServicePrice");
+
                     b.Property<int>("Status")
                         .HasColumnType("int")
                         .HasColumnName("AppointmentStatus");
@@ -91,7 +96,13 @@ namespace BarberShop.Infrastructure.Migrations
 
                     b.HasIndex("Status");
 
-                    b.HasIndex("WorkerId");
+                    b.HasIndex("WorkerId")
+                        .HasDatabaseName("IX_Appointments_WorkerId");
+
+                    b.HasIndex("WorkerId", "ScheduledFor")
+                        .IsUnique()
+                        .HasDatabaseName("UX_Appointments_Worker_ScheduledFor_Active")
+                        .HasFilter("[AppointmentStatus] IN (0, 1)");
 
                     b.ToTable("Appointments", (string)null);
                 });
@@ -420,7 +431,7 @@ namespace BarberShop.Infrastructure.Migrations
                         .HasColumnType("datetime2")
                         .HasDefaultValueSql("GETUTCDATE()");
 
-                    b.Property<DateTime>("DateOfBirth")
+                    b.Property<DateTime?>("DateOfBirth")
                         .HasColumnType("datetime2")
                         .HasColumnName("WorkerDateOfBirth");
 

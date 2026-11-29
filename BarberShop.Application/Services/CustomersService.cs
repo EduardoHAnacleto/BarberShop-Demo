@@ -48,7 +48,7 @@ public class CustomersService : BaseService, ICustomersService
         IMapper mapper,
         IRedisService redis,
         INotificationPublisher notifications,
-        ILogger<CustomersService> logger) : base(redis, notifications)
+        ILogger<CustomersService> logger) : base(redis, notifications, logger)
     {
         _uow = uow;
         _mapper = mapper;

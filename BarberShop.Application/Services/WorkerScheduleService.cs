@@ -22,7 +22,7 @@ public class WorkerScheduleService : BaseService, IWorkerScheduleService
         IMapper mapper,
         IRedisService redis,
         INotificationPublisher notifications,
-        ILogger<WorkerScheduleService> logger) : base(redis, notifications)
+        ILogger<WorkerScheduleService> logger) : base(redis, notifications, logger)
     {
         _uow = uow;
         _mapper = mapper;

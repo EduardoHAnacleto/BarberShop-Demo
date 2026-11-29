@@ -1,5 +1,6 @@
 using BarberShop.API.Demo;
 using BarberShop.API.Extensions;
+using BarberShop.API.Filters;
 using BarberShop.API.Hubs;
 using BarberShop.API.Middleware;
 using BarberShop.API.Services;
@@ -11,7 +12,6 @@ using BarberShop.Infrastructure.Services;
 using BarberShop.Infrastructure.UnitOfWork;
 using FluentValidation;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
-using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using StackExchange.Redis;
 using System.Reflection;
@@ -31,7 +31,13 @@ if (isPortfolio)
 // Controllers
 // =========================
 builder.Services.AddOpenApi();
-builder.Services.AddControllers()
+builder.Services.AddControllers(o =>
+    {
+        // Runs the FluentValidation validators registered below and answers
+        // 400 itself when one fails, so an action is protected whether or not
+        // it checks ModelState. See ValidationFilter.
+        o.Filters.Add<ValidationFilter>();
+    })
     .AddJsonOptions(o =>
         o.JsonSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase);
 
@@ -196,6 +202,9 @@ builder.Services.AddScoped<IWaitlistService, WaitlistService>();
 builder.Services.AddScoped<IWorkerScheduleService, WorkerScheduleService>();
 builder.Services.AddSingleton<IShopClock, ShopClock>();
 builder.Services.AddSingleton<TokenService>();
+builder.Services.AddSingleton<IBookingTokenService>(sp => new BookingTokenService(
+    sp.GetRequiredService<IConfiguration>(), TimeProvider.System));
+builder.Services.AddSingleton<IGoogleTokenValidator, GoogleTokenValidator>();
 builder.Services.AddScoped<INotificationPublisher, SignalRNotificationPublisher>();
 
 if (isPortfolio)
@@ -226,8 +235,10 @@ builder.Services.AddMemoryCache();
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 builder.Services.AddProblemDetails();
 
-// FluentValidation — validators are registered for manual use in service layer.
-// Controllers already validate ModelState explicitly via if (!ModelState.IsValid).
+// FluentValidation — every validator in the Application assembly. Nothing
+// calls them directly: ValidationFilter (registered on AddControllers above)
+// runs the one matching each action argument and refuses the request with a
+// 400 before the action runs.
 builder.Services.AddValidatorsFromAssemblyContaining<LoginValidator>();
 
 // =========================
@@ -235,27 +246,48 @@ builder.Services.AddValidatorsFromAssemblyContaining<LoginValidator>();
 // =========================
 var app = builder.Build();
 
-var forwardedHeaders = new ForwardedHeadersOptions
-{
-    ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
-};
-if (isPortfolio)
-{
-    PortfolioDemoExtensions.TrustPrivateNetworkProxies(forwardedHeaders);
-}
-app.UseForwardedHeaders(forwardedHeaders);
+// Built now, not on the first booking. ShopClock refuses an unknown
+// Shop:TimeZone by throwing from its constructor — on purpose, since a wrong
+// clock silently shifts every availability result — but as a lazily created
+// singleton it threw on the first request that needed it, and
+// GlobalExceptionHandler maps InvalidOperationException to 409. So a typo in
+// the zone gave a container that started, passed /health, and answered every
+// booking and availability request with "conflicts with the current state".
+// Resolving it here turns that into a failed startup whose log names the
+// setting.
+app.Services.GetRequiredService<IShopClock>();
+
+// Built now for the same reason: a missing or short signing key would
+// otherwise surface as a 409 the first time anyone books or enters their
+// details, not as a failed startup that names Booking:TokenKey or Jwt:Key.
+app.Services.GetRequiredService<IBookingTokenService>();
+
+// Lets the real client address through nginx (and Caddy, on a rented
+// instance) so the auth rate limiter and the logs see the visitor, not the
+// proxy. Which proxies are trusted, and why the whole chain is read, is in
+// ForwardedHeadersSetup.
+app.UseForwardedHeaders(ForwardedHeadersSetup.BuildOptions(builder.Configuration));
 
 app.UseHttpsRedirection();
 app.UseRouting();
 app.UseExceptionHandler();
+// Scrape endpoint. It exposes request volumes, latencies and business counters
+// and has no authentication of its own, so it must not be reachable from the
+// public internet. nginx already restricts /metrics to loopback and private
+// ranges; this comment records that the restriction is load-bearing, not
+// cosmetic, so removing it there silently makes the data public.
 app.MapPrometheusScrapingEndpoint();
 app.UseCors("FrontendPolicy");
 app.UseStaticFiles();
 app.UseRateLimiter();
 
-// Swagger UI is helpful for a portfolio demo, so it stays on by default. Set
-// Swagger:Enabled=false to disable it in a hardened production deployment.
-if (builder.Configuration.GetValue("Swagger:Enabled", true))
+// Off in production unless asked for. It publishes the whole surface of the
+// API — every route, every model, every field — to anyone who finds the URL,
+// with no authentication of its own, which is a map for someone probing the
+// deployment. Outside production it stays on, because that is where it earns
+// its keep. Set Swagger:Enabled=true to put it back on a production box
+// deliberately, e.g. to demo the API.
+if (builder.Configuration.GetValue("Swagger:Enabled", !builder.Environment.IsProduction()))
 {
     app.UseSwaggerWithJwt();
 }

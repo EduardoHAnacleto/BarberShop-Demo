@@ -93,9 +93,34 @@ public class GenericRepository<T> : IRepository<T> where T : class
         return entity;
     }
 
+    /// <summary>
+    /// Stages the changes made to <paramref name="entity"/>, which must be an
+    /// entity this context loaded. Only the columns whose values changed are
+    /// written.
+    ///
+    /// It used to call DbSet.Update, which marks every column modified, so the
+    /// UPDATE rewrote the whole row from this copy. Any writer whose copy was
+    /// older than the row then put back what others had changed since it read
+    /// it. The reminder sweep loads the Scheduled bookings, spends seconds
+    /// sending emails, and only then saves its "reminder sent" mark — and that
+    /// save brought back the old time of a booking delayed in the meantime, or
+    /// made a booking cancelled in the meantime Scheduled again. A failed
+    /// sign-in that saved its attempt count after a password change could
+    /// even restore the old password hash and security stamp.
+    ///
+    /// For a tracked entity there is nothing to do here: SaveChanges compares
+    /// it with the values it was loaded with and writes the ones that differ.
+    /// A detached entity is refused rather than attached as modified, because
+    /// with no loaded values to compare against EF could only write all of it,
+    /// which is the stale write above. Load it through this context first.
+    /// </summary>
     public void Update(T entity, params Expression<Func<T, object>>[] includes)
     {
-        _dbSet.Update(entity);
+        if (_context.Entry(entity).State == EntityState.Detached)
+            throw new InvalidOperationException(
+                $"Update was given a {typeof(T).Name} this context is not tracking. Saving it would " +
+                "write every column from a copy that may be out of date; load it through this " +
+                "context and change it there instead.");
     }
 
     public void Delete(T entity, params Expression<Func<T, object>>[] includes)

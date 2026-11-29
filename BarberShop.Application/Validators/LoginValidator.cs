@@ -11,8 +11,11 @@ public class LoginValidator : AbstractValidator<LoginDTO>
             .NotEmpty().WithMessage("Email is required.")
             .EmailAddress().WithMessage("Email is invalid.");
 
+        // MinimumExisting, not MinimumNew — see PasswordRules. Raising this
+        // to eight would lock out every account created under the old floor.
         RuleFor(x => x.Password)
             .NotEmpty().WithMessage("Password is required.")
-            .MinimumLength(6).WithMessage("Password must be at least 6 characters.");
+            .MinimumLength(PasswordRules.MinimumExisting)
+            .WithMessage($"Password must be at least {PasswordRules.MinimumExisting} characters.");
     }
 }

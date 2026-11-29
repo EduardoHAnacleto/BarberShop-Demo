@@ -18,15 +18,35 @@ public class CustomersController : ControllerBase
     private readonly ICustomersService _customersService;
     private readonly IUsersService _usersService;
     private readonly ILoyaltyService _loyaltyService;
+    private readonly IAppointmentAccessService _access;
+    private readonly IBookingTokenService _bookingTokens;
 
     public CustomersController(
         ICustomersService customersService,
         IUsersService usersService,
-        ILoyaltyService loyaltyService)
+        ILoyaltyService loyaltyService,
+        IAppointmentAccessService access,
+        IBookingTokenService bookingTokens)
     {
         _customersService = customersService;
         _usersService = usersService;
         _loyaltyService = loyaltyService;
+        _access = access;
+        _bookingTokens = bookingTokens;
+    }
+
+    // The caller's user id, or null when nobody is signed in.
+    private int? SignedInUserId
+    {
+        get
+        {
+            if (User.Identity?.IsAuthenticated != true)
+                return null;
+
+            var sub = User.FindFirstValue(ClaimTypes.NameIdentifier)
+                ?? User.FindFirstValue("sub");
+            return int.TryParse(sub, out var id) && id > 0 ? id : null;
+        }
     }
 
     // Resolves the caller's linked customerId from the JWT subject, or null.
@@ -112,8 +132,17 @@ public class CustomersController : ControllerBase
     }
 
     // Anonymous: the public /book flow creates a customer record inline for
-    // first-time visitors who don't have an account yet. Also used by the
-    // admin "New customer" form for authenticated admins.
+    // first-time visitors who don't have an account yet, and for signed-in
+    // users whose account has no customer linked. Also used by the admin
+    // "New customer" form for authenticated admins.
+    //
+    // Creating a record is all this lets an anonymous caller do — it reads
+    // nobody else's — so it stays open. What it hands back to a caller who
+    // is not staff is the booking token for the record just created: the
+    // booking endpoints, anonymous too, book for a customer only on a
+    // caller's own account or with that token, so this visit can book for
+    // the customer it entered and for no one else. Staff may book for
+    // anyone and are given none.
     [AllowAnonymous]
     [HttpPost]
     public async Task<IActionResult> Create([FromBody] CustomerDTO dto)
@@ -126,7 +155,15 @@ public class CustomersController : ControllerBase
         if (!result.Success)
             return BadRequest(result.Error);
 
-        return CreatedAtAction(nameof(GetById), new { id = result.Data!.Id }, result.Data);
+        var customer = result.Data!;
+        var bookingToken = await _access.IsStaffAsync(SignedInUserId, User.IsInRole("Admin"))
+            ? null
+            : _bookingTokens.Issue(customer.Id);
+
+        return CreatedAtAction(
+            nameof(GetById),
+            new { id = customer.Id },
+            CreatedCustomerDTO.From(customer, bookingToken));
     }
 
     [Authorize(Roles = "Admin")]

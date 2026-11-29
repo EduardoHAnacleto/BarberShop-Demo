@@ -22,7 +22,7 @@ public class ReviewsService : BaseService, IReviewsService
         IMapper mapper,
         IRedisService redis,
         INotificationPublisher notifications,
-        ILogger<ReviewsService> logger) : base(redis, notifications)
+        ILogger<ReviewsService> logger) : base(redis, notifications, logger)
     {
         _uow = uow;
         _mapper = mapper;

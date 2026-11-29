@@ -30,6 +30,8 @@ public class RecurringAppointmentRequestDTO
     public string ExtraDetails { get; set; } = string.Empty;
     /// <summary>Total number of occurrences to attempt, including the first (1–12).</summary>
     public int RepeatWeeks { get; set; }
+    /// <summary>As on AppointmentRequestDTO.BookingToken.</summary>
+    public string? BookingToken { get; set; }
 }
 
 // Outcome of a recurring booking: what was actually created vs. skipped
