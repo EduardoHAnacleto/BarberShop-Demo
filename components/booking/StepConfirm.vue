@@ -22,6 +22,9 @@ const props = defineProps<{
   submitting: boolean
   // Pre-fill values resolved from the logged-in user's customer profile.
   prefill?: { name: string; email: string; phone: string }
+  // True when the booking is made for the logged-in user's own customer
+  // record. The fields then show that record and cannot be edited here.
+  contactLocked?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -31,9 +34,28 @@ const emit = defineEmits<{
 }>()
 
 // Customer form fields — seeded from the logged-in user's profile when available.
-const name = ref(props.prefill?.name ?? '')
-const email = ref(props.prefill?.email ?? '')
-const phone = ref(props.prefill?.phone ?? '')
+//
+// Locked, each field is the account's record and nothing else. A signed-in
+// client's booking is always made for their own customer record, by id, and
+// nothing in this flow can change that record — the customer update endpoint
+// is admin-only, and a client edits their own details on /my. So the fields
+// used to accept edits that were then silently dropped: someone fixing a typo
+// in their email here still got the confirmation at the old address. Read from
+// the prop rather than copied once, so a profile that loads after this step
+// has mounted still shows; and a write is refused, not just blocked by the
+// readonly attribute.
+function contactField(key: 'name' | 'email' | 'phone') {
+  const typed = ref(props.prefill?.[key] ?? '')
+  return computed({
+    get: () => (props.contactLocked ? props.prefill?.[key] ?? '' : typed.value),
+    set: (value: string) => {
+      if (!props.contactLocked) typed.value = value
+    },
+  })
+}
+const name = contactField('name')
+const email = contactField('email')
+const phone = contactField('phone')
 
 // ── Repeat weekly ────────────────────────────────────────────────────────────
 
@@ -42,9 +64,13 @@ const repeatWeekly = ref(false)
 const repeatWeeks = ref(4)
 
 // Simple client-side validation: name and email are required, email must be valid.
+// Not applied to locked details: they are not what the booking is made with
+// (the page books for the account's record by id), and the client could not
+// correct them here anyway — an account whose profile failed to load would
+// otherwise be unable to book at all.
 const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const isValid = computed(
-  () => name.value.trim().length > 0 && emailRegex.test(email.value),
+  () => props.contactLocked || (name.value.trim().length > 0 && emailRegex.test(email.value)),
 )
 
 // Formats a date-only string ("YYYY-MM-DD") as "Month DD, YYYY" in the active
@@ -151,6 +177,11 @@ function submit(): void {
     <form class="space-y-4" @submit.prevent="submit">
       <h3 class="font-display text-lg text-primary">{{ $t('bookingConfirm.yourDetails') }}</h3>
 
+      <p v-if="contactLocked" id="contact-locked-hint" class="text-xs text-muted">
+        {{ $t('bookingConfirm.detailsFromAccount') }}
+        <NuxtLink :to="localePath('/my')" class="text-gold-400 underline">{{ $t('bookingConfirm.editInMyAccount') }}</NuxtLink>
+      </p>
+
       <div>
         <label for="customer-name" class="block text-sm text-secondary mb-1">
           {{ $t('bookingConfirm.fullName') }} <span class="text-gold-400">*</span>
@@ -163,6 +194,9 @@ function submit(): void {
           autocomplete="name"
           placeholder="John Doe"
           class="input w-full"
+          :class="{ 'opacity-70 cursor-default': contactLocked }"
+          :readonly="contactLocked"
+          :aria-describedby="contactLocked ? 'contact-locked-hint' : undefined"
         >
       </div>
 
@@ -178,6 +212,9 @@ function submit(): void {
           autocomplete="email"
           placeholder="john@example.com"
           class="input w-full"
+          :class="{ 'opacity-70 cursor-default': contactLocked }"
+          :readonly="contactLocked"
+          :aria-describedby="contactLocked ? 'contact-locked-hint' : undefined"
         >
       </div>
 
@@ -192,6 +229,9 @@ function submit(): void {
           autocomplete="tel"
           placeholder="+1 555 000 0000"
           class="input w-full"
+          :class="{ 'opacity-70 cursor-default': contactLocked }"
+          :readonly="contactLocked"
+          :aria-describedby="contactLocked ? 'contact-locked-hint' : undefined"
         >
       </div>
 

@@ -65,7 +65,9 @@ const joinedWaitlistDates = ref(new Set<string>())
 const submitting = ref(false)
 
 // ID of the logged-in user's linked customer record.
-// When set, the booking flow skips customer creation and reuses this record.
+// When set, the booking flow skips customer creation and reuses this record —
+// and the confirm step shows that record's contact details read-only, because
+// anything typed there would not be used (see StepConfirm).
 const existingCustomerId = ref<number | null>(null)
 
 // The customer record this page created on an earlier attempt, and the contact
@@ -519,6 +521,7 @@ onMounted(async () => {
         :selected-time="selectedTime"
         :submitting="submitting"
         :prefill="prefill"
+        :contact-locked="existingCustomerId !== null"
         @confirm="handleConfirm"
       />
 

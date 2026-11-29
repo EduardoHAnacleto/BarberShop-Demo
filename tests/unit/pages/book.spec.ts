@@ -22,6 +22,8 @@ const api = vi.hoisted(() => ({
   availability: vi.fn(),
   customersCreate: vi.fn(),
   appointmentsCreate: vi.fn(),
+  usersMe: vi.fn(),
+  customersMe: vi.fn(),
 }))
 
 mockNuxtImport('useApi', () => () => ({
@@ -29,16 +31,19 @@ mockNuxtImport('useApi', () => () => ({
     services: { all: api.servicesAll },
     reviews: { summary: api.reviewsSummary },
     workers: { workersByService: api.workersByService, availability: api.availability },
-    customers: { create: api.customersCreate },
+    customers: { create: api.customersCreate, me: api.customersMe },
     appointments: { create: api.appointmentsCreate },
+    users: { me: api.usersMe },
   },
 }))
 
-// An anonymous visitor: the page creates the customer record itself.
+// An anonymous visitor by default: the page creates the customer record
+// itself. A test that needs a signed-in client sets `auth.signedIn`.
+const auth = vi.hoisted(() => ({ signedIn: false }))
 mockNuxtImport('useAuth', () => () => ({
-  isLoggedIn: { value: false },
-  userId: { value: null },
-  userEmail: { value: null },
+  isLoggedIn: { value: auth.signedIn },
+  userId: { value: auth.signedIn ? '42' : null },
+  userEmail: { value: auth.signedIn ? 'emily@example.com' : null },
 }))
 
 const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }))
@@ -68,7 +73,9 @@ vi.mock('~/components/booking/StepWorkerTime.vue', () =>
     'dayIsFullyBooked', 'loadingSchedule', 'timeSlots', 'selectedTime', 'onWaitlist', 'joiningWaitlist',
   ]))
 vi.mock('~/components/booking/StepConfirm.vue', () =>
-  stub('BookingStepConfirm', ['service', 'worker', 'selectedDate', 'selectedTime', 'submitting', 'prefill']))
+  stub('BookingStepConfirm', [
+    'service', 'worker', 'selectedDate', 'selectedTime', 'submitting', 'prefill', 'contactLocked',
+  ]))
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────
 
@@ -84,6 +91,7 @@ function deferred<T>() {
 }
 
 beforeEach(() => {
+  auth.signedIn = false
   api.servicesAll.mockResolvedValue([haircut, beard])
   api.reviewsSummary.mockResolvedValue([])
   api.workersByService.mockResolvedValue([john])
@@ -180,6 +188,51 @@ describe('booking — the customer record across attempts', () => {
     expect(api.customersCreate).toHaveBeenCalledTimes(1)
     expect(api.appointmentsCreate).toHaveBeenLastCalledWith(expect.objectContaining({ customerId: 11 }))
     expect(router.push).toHaveBeenCalled()
+  })
+})
+
+// ── Signed-in client's contact details ───────────────────────────────────────
+
+describe('booking — a signed-in client books as their own record', () => {
+  const record = { id: 7, name: 'Emily Johnson', email: 'emily@example.com', phoneNumber: '555-0100' }
+
+  it('locks the contact step to the linked record and books for it', async () => {
+    // The bug: the fields were editable, and whatever was typed was dropped —
+    // the booking went to the linked record by id regardless. Now the step is
+    // told the details are the account's, so it shows them read-only.
+    auth.signedIn = true
+    api.usersMe.mockResolvedValue({ id: 42, customerId: 7, workerId: null })
+    api.customersMe.mockResolvedValue(record)
+    api.appointmentsCreate.mockResolvedValue({ id: 99 })
+
+    const wrapper = await mountPage()
+    await reachConfirmStep(wrapper)
+
+    const confirmStep = step(wrapper, 'BookingStepConfirm')
+    expect(confirmStep.props('contactLocked')).toBe(true)
+    expect(confirmStep.props('prefill')).toEqual({ name: 'Emily Johnson', email: 'emily@example.com', phone: '555-0100' })
+
+    await confirm(wrapper, { name: 'Emily Johnson', email: 'emily@example.com', phone: '555-0100' })
+    expect(api.customersCreate).not.toHaveBeenCalled()
+    expect(api.appointmentsCreate).toHaveBeenCalledWith(expect.objectContaining({ customerId: 7 }))
+  })
+
+  it('leaves the contact step editable for a signed-in user with no customer record', async () => {
+    // Their details are typed and used: the page creates a record from them.
+    auth.signedIn = true
+    api.usersMe.mockResolvedValue({ id: 42, customerId: null, workerId: null })
+
+    const wrapper = await mountPage()
+    await reachConfirmStep(wrapper)
+
+    expect(step(wrapper, 'BookingStepConfirm').props('contactLocked')).toBe(false)
+  })
+
+  it('leaves the contact step editable for an anonymous visitor', async () => {
+    const wrapper = await mountPage()
+    await reachConfirmStep(wrapper)
+
+    expect(step(wrapper, 'BookingStepConfirm').props('contactLocked')).toBe(false)
   })
 })
 
