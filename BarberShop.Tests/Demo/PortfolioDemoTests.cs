@@ -252,36 +252,6 @@ public class DemoDataSeederTests
     }
 }
 
-public class DemoSignalRAuthTests
-{
-    private static Microsoft.AspNetCore.Authentication.JwtBearer.MessageReceivedContext Context(string pathAndQuery)
-    {
-        var http = new Microsoft.AspNetCore.Http.DefaultHttpContext();
-        var parts = pathAndQuery.Split('?', 2);
-        http.Request.Path = parts[0];
-        if (parts.Length == 2) http.Request.QueryString = new Microsoft.AspNetCore.Http.QueryString("?" + parts[1]);
-        var scheme = new Microsoft.AspNetCore.Authentication.AuthenticationScheme(
-            "Bearer", null, typeof(Microsoft.AspNetCore.Authentication.JwtBearer.JwtBearerHandler));
-        return new(http, scheme, new Microsoft.AspNetCore.Authentication.JwtBearer.JwtBearerOptions());
-    }
-
-    [Fact]
-    public void Hub_requests_take_the_token_from_the_query_string()
-    {
-        var context = Context("/appointmentsHub?id=abc&access_token=tok");
-        DemoSignalRAuth.ReadTokenFromQuery(context);
-        context.Token.Should().Be("tok");
-    }
-
-    [Fact]
-    public void Other_requests_ignore_a_query_string_token()
-    {
-        var context = Context("/api/appointments/all?access_token=tok");
-        DemoSignalRAuth.ReadTokenFromQuery(context);
-        context.Token.Should().BeNull();
-    }
-}
-
 public class DemoGuardsTests
 {
     private static Mock<IUnitOfWork> UnitOfWorkWith(User user)

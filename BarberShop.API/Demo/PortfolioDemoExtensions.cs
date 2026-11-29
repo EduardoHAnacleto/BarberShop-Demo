@@ -2,7 +2,6 @@ using System.Security.Cryptography;
 using BarberShop.Application.Interfaces;
 using BarberShop.Application.Services;
 using BarberShop.Infrastructure.Data;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Swashbuckle.AspNetCore.SwaggerGen;
 
 namespace BarberShop.API.Demo;
@@ -76,10 +75,6 @@ public static class PortfolioDemoExtensions
         services.AddScoped<IUsersService>(sp => new DemoUsersServiceGuard(
             sp.GetRequiredService<UsersService>(),
             sp.GetRequiredService<IUnitOfWork>()));
-
-        // SignalR WebSocket/SSE transports carry the JWT in the query string.
-        services.PostConfigure<JwtBearerOptions>(
-            JwtBearerDefaults.AuthenticationScheme, DemoSignalRAuth.UseQueryStringTokenForHubs);
 
         services.PostConfigure<SwaggerGenOptions>(options =>
         {
