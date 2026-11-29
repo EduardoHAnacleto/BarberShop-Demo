@@ -69,10 +69,31 @@ export async function waitForHydration(page: Page): Promise<void> {
 }
 
 /** Signs in through the UI and waits for the admin surface. */
+/**
+ * Types credentials into the login form and makes sure they stayed there.
+ *
+ * Arriving on /login through a client-side redirect from a protected page
+ * swaps the admin layout for the default one with an out-in transition, and
+ * the form can mount a second time after it first appears. Text typed into
+ * the first mount is lost: "post-login redirect" failed now and then with
+ * both fields empty on screen. So this waits until no page or layout
+ * transition is running, then fills until both values hold.
+ */
+export async function fillCredentials(page: Page, email: string, password: string): Promise<void> {
+  await page.waitForFunction(() => !document.querySelector(
+    '.page-enter-active, .page-leave-active, .layout-enter-active, .layout-leave-active',
+  ))
+  await expect(async () => {
+    await page.fill('#email', email)
+    await page.fill('#password', password)
+    await expect(page.locator('#email')).toHaveValue(email, { timeout: 1_000 })
+    await expect(page.locator('#password')).toHaveValue(password, { timeout: 1_000 })
+  }).toPass({ timeout: 15_000 })
+}
+
 export async function loginAsAdmin(page: Page): Promise<void> {
   await page.goto('/login')
-  await page.fill('#email', ADMIN.email)
-  await page.fill('#password', ADMIN.password)
+  await fillCredentials(page, ADMIN.email, ADMIN.password)
   await page.click('button[type="submit"]')
   await expect(page).toHaveURL(/\/admin$/)
 }

@@ -1,7 +1,7 @@
 // Accessibility tests using @axe-core/playwright.
 // Verifies zero critical/serious violations on all key routes.
 // Run: npx playwright test tests/e2e/a11y.spec.ts
-import { test } from './fixtures'
+import { test, fillCredentials } from './fixtures'
 import AxeBuilder from '@axe-core/playwright'
 
 // Helper: perform axe analysis and assert no critical/serious violations.
@@ -60,8 +60,7 @@ test.describe('admin a11y', () => {
   // Log in once before all admin tests.
   test.beforeEach(async ({ page }) => {
     await page.goto('/login')
-    await page.fill('input[type="email"]', 'admin@barbershop.com')
-    await page.fill('input[type="password"]', 'Admin@123')
+    await fillCredentials(page, 'admin@barbershop.com', 'Admin@123')
     await page.click('button[type="submit"]')
     await page.waitForURL('/admin')
   })

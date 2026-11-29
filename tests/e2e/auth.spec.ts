@@ -5,7 +5,7 @@
 // and leave it locked for every spec that ran afterwards — the single largest
 // source of cascading failures in this suite. It now locks a throwaway account
 // it creates and deletes itself.
-import { test, expect, seedSession, ADMIN } from './fixtures'
+import { test, expect, seedSession, ADMIN, fillCredentials } from './fixtures'
 
 const ADMIN_EMAIL = ADMIN.email
 const ADMIN_PASSWORD = ADMIN.password
@@ -18,8 +18,7 @@ async function fillLoginForm(
   email: string,
   password: string,
 ): Promise<void> {
-  await page.fill('#email', email)
-  await page.fill('#password', password)
+  await fillCredentials(page, email, password)
   await page.click('button[type="submit"]')
 }
 

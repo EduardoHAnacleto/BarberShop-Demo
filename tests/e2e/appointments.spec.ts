@@ -80,14 +80,20 @@ test.describe('appointments page', () => {
     await pickFirstOption(page, 'appt-worker')
     await pickFirstOption(page, 'appt-service')
 
-    // Set a future date.
-    const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 16)
-    await page.fill('#appt-date', tomorrow)
+    // A far-off Monday afternoon in this file's own stretch of days, not
+    // "tomorrow at this time": that slot was often taken already, by an
+    // earlier run or another spec, and the refusal looked like a failure to
+    // save. showOwnBookings books mornings in the same stretch.
+    const d = new Date()
+    d.setDate(d.getDate() + 5000 + Math.floor(Math.random() * 800))
+    while (d.getDay() !== 1) d.setDate(d.getDate() + 1)
+    const pad = (n: number) => String(n).padStart(2, '0')
+    await page.fill('#appt-date', `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T14:00`)
 
     await page.click('button:has-text("Save")')
 
-    // Modal should close and a success toast appear.
-    await expect(page.locator('.toast').first()).toBeVisible()
+    // Modal should close and the success toast appear, not just any toast.
+    await expect(page.locator('.toast').filter({ hasText: 'Appointment created' })).toBeVisible({ timeout: 10_000 })
     await expect(page.locator('table')).toContainText('Scheduled')
   })
 
