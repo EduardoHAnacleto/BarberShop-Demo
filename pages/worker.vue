@@ -20,6 +20,19 @@ const appointments = ref<Appointment[]>([])
 const pageLoading = ref(true)
 const noProfile = ref(false)
 
+// The schedule has never loaded. Distinct from an empty schedule: the grid is
+// only rendered once there is real data behind it. The first load used to
+// show a toast on failure (gone after a few seconds) and then an empty grid
+// for good, which reads as "no appointments today" to a barber with a full
+// book.
+const loadError = ref(false)
+const hasLoaded = ref(false)
+
+// Monotonic request id for loadAppointments — see the note on the same guard
+// in book/index.vue. Only the newest load may write the list, and
+// changeStatus bumps it too, to retire refetches that predate its change.
+let appointmentsRequestId = 0
+
 // Resolved once from /users/me, then reused by the SignalR refetch below so a
 // live update doesn't have to re-resolve the profile.
 const workerId = ref<number | null>(null)
@@ -103,6 +116,11 @@ async function changeStatus(id: number, status: AppointmentStatus, label: string
   updatingId.value = id
   try {
     await api.appointments.changeStatus(id, status)
+    // Any refetch still in flight may carry a snapshot from before this
+    // change, and applying it would flip the card straight back (a "Start"
+    // that seems to undo itself). Retire those requests. The server broadcasts
+    // AppointmentsChanged for this change too, so a fresh refetch follows.
+    appointmentsRequestId++
     const appt = appointments.value.find((a) => a.id === id)
     if (appt) appt.status = status
     toast.success(label)
@@ -137,16 +155,51 @@ async function confirmNoShow(): Promise<void> {
 
 // ── Data loading ──────────────────────────────────────────────────────────────
 
-// Silent refetch of this worker's appointments — no skeleton, so a live
-// SignalR push doesn't flash the whole page. A background-refresh failure is
-// swallowed rather than disrupting the view the worker is already looking at.
+// Loads this worker's appointments, resolving the profile first if that has
+// not happened yet. Used by the first load, the Retry button and every hub
+// push, so a push after a failed first load recovers the page on its own
+// (workerId used to stay null and every push returned early, forever).
+//
+// No skeleton on a refetch, so a live SignalR push doesn't flash the page, and
+// a refetch failure with a list already on screen is swallowed rather than
+// disrupting the view the worker is already looking at.
 async function loadAppointments(): Promise<void> {
-  if (!workerId.value) return
+  if (!userId.value) { pageLoading.value = false; noProfile.value = true; return }
+  // Not a worker: nothing a push could change, so don't re-ask /users/me.
+  if (noProfile.value) return
+
+  const requestId = ++appointmentsRequestId
   try {
-    appointments.value = await api.appointments.byWorker(workerId.value)
+    if (workerId.value === null) {
+      // Resolve the workerId linked to this account via /users/me — the
+      // admin-only /users/{id} endpoint 403s for workers.
+      const user = await api.users.me()
+      if (!user.workerId) {
+        noProfile.value = true
+        loadError.value = false
+        return
+      }
+      workerId.value = user.workerId
+    }
+
+    const list = await api.appointments.byWorker(workerId.value)
+    if (requestId !== appointmentsRequestId) return
+    appointments.value = list
+    hasLoaded.value = true
+    loadError.value = false
   } catch {
-    // Keep the current list on a transient refresh error.
+    if (requestId !== appointmentsRequestId) return
+    if (!hasLoaded.value) loadError.value = true
+  } finally {
+    // Only the newest request owns the skeleton, so an older one finishing
+    // first cannot reveal an empty grid while the real data is on its way.
+    if (requestId === appointmentsRequestId) pageLoading.value = false
   }
+}
+
+function retryLoad(): void {
+  pageLoading.value = true
+  void loadAppointments()
 }
 
 // Live-update the schedule when the appointments hub pushes a change — a
@@ -154,23 +207,7 @@ async function loadAppointments(): Promise<void> {
 // (The backend broadcasts AppointmentsChanged on every appointment mutation.)
 useRealtimePage(() => onAppointmentsChanged(loadAppointments))
 
-onMounted(async () => {
-  if (!userId.value) { pageLoading.value = false; noProfile.value = true; return }
-
-  try {
-    // Resolve the workerId linked to this account via /users/me — the
-    // admin-only /users/{id} endpoint 403s for workers.
-    const user = await api.users.me()
-    if (!user.workerId) { noProfile.value = true; return }
-
-    workerId.value = user.workerId
-    appointments.value = await api.appointments.byWorker(user.workerId)
-  } catch {
-    toast.error('Failed to load your schedule. Please try again.')
-  } finally {
-    pageLoading.value = false
-  }
-})
+onMounted(loadAppointments)
 </script>
 
 <template>
@@ -184,7 +221,7 @@ onMounted(async () => {
           <h1 class="font-display text-3xl text-primary">My Schedule</h1>
           <p class="text-secondary text-sm mt-1">Your appointments across all statuses.</p>
         </div>
-        <SharedDateRangeFilter v-if="!pageLoading && !noProfile" v-model="filter" />
+        <SharedDateRangeFilter v-if="!pageLoading && !noProfile && !loadError" v-model="filter" />
       </div>
 
       <!-- Loading skeleton. -->
@@ -193,6 +230,14 @@ onMounted(async () => {
         <UiSkeleton height="h-24" />
         <UiSkeleton height="h-24" />
       </div>
+
+      <!-- Load failure — checked before the grid so a failed load is never
+           presented as an empty schedule. -->
+      <UiErrorState
+        v-else-if="loadError"
+        :message="$t('common.somethingWentWrong')"
+        @retry="retryLoad"
+      />
 
       <!-- Not a worker. -->
       <div v-else-if="noProfile" class="card text-center py-12">
