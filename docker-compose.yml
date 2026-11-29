@@ -48,14 +48,19 @@ services:
     environment:
       SA_PASSWORD: "${SA_PASSWORD:?SA_PASSWORD is required - copy .env.example to .env and set it}"
     entrypoint: /bin/bash
+    # set -e and sqlcmd -b together make any SQL error fail this container,
+    # and with it the API, which waits for it to complete successfully.
+    # Without them sqlcmd exits 0 after an error: a failed unique index went
+    # unnoticed and the API started with no double-booking guard.
     command:
       - -c
       - |
-        /opt/mssql-tools18/bin/sqlcmd -S sqlserver -U sa -P "${SA_PASSWORD:?SA_PASSWORD is required - copy .env.example to .env and set it}" -C -l 30 -Q "
+        set -e
+        /opt/mssql-tools18/bin/sqlcmd -S sqlserver -U sa -P "${SA_PASSWORD:?SA_PASSWORD is required - copy .env.example to .env and set it}" -C -b -l 30 -Q "
           IF NOT EXISTS (SELECT name FROM sys.databases WHERE name = 'barbershop')
             CREATE DATABASE barbershop;
         "
-        /opt/mssql-tools18/bin/sqlcmd -S sqlserver -U sa -P "${SA_PASSWORD:?SA_PASSWORD is required - copy .env.example to .env and set it}" -d barbershop -C -l 30 -Q "
+        /opt/mssql-tools18/bin/sqlcmd -S sqlserver -U sa -P "${SA_PASSWORD:?SA_PASSWORD is required - copy .env.example to .env and set it}" -d barbershop -C -b -l 30 -Q "
           IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[Services]') AND type = 'U')
           BEGIN CREATE TABLE [dbo].[Services] ([ServiceId] INT NOT NULL IDENTITY(1,1), [ServiceName] NVARCHAR(100) NOT NULL, [ServiceDescription] NVARCHAR(500) NOT NULL DEFAULT '', [ServiceDuration] INT NOT NULL, [ServicePrice] DECIMAL(10,2) NOT NULL, [CreatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE(), [LastUpdatedAt] DATETIME2 NULL, CONSTRAINT [PK_Services] PRIMARY KEY ([ServiceId])); END
           IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[Customers]') AND type = 'U')
@@ -113,6 +118,12 @@ services:
           -- passed inside a double-quoted -Q argument, so a double
           -- quote anywhere here ends it and sqlcmd misreads the rest.
           SET QUOTED_IDENTIFIER ON;
+          -- Duplicates the old race already wrote would make the CREATE
+          -- fail. Stop loudly, naming the problem, rather than start the
+          -- API without the guard; bookings are not cancelled for anyone.
+          IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'UX_Appointments_Worker_ScheduledFor_Active')
+            AND EXISTS (SELECT 1 FROM [dbo].[Appointments] WHERE [AppointmentStatus] IN (0,1) GROUP BY [AppointmentWorkerId],[AppointmentScheduledFor] HAVING COUNT(*) > 1)
+          RAISERROR('Active appointments share a worker and start time, so the double-booking index cannot be created. Cancel all but one of each pair and restart. See database/schema.sql.', 16, 1);
           IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'UX_Appointments_Worker_ScheduledFor_Active')
           CREATE UNIQUE INDEX [UX_Appointments_Worker_ScheduledFor_Active] ON [dbo].[Appointments] ([AppointmentWorkerId],[AppointmentScheduledFor]) WHERE [AppointmentStatus] IN (0,1);
           IF NOT EXISTS (SELECT 1 FROM [dbo].[Users] WHERE [UserEmail] = 'admin@barbershop.com')
