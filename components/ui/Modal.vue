@@ -59,6 +59,11 @@ function focusableItems(): HTMLElement[] {
 // and could not reliably reach the dialog's own fields at all.
 function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') {
+    // A control inside the dialog that used this Escape itself — a
+    // SearchSelect closing its open dropdown — marks it handled. Closing the
+    // whole dialog on it as well threw away everything typed into the form,
+    // when the user only meant to dismiss the list.
+    if (event.defaultPrevented) return
     close()
     return
   }
