@@ -1,7 +1,7 @@
 // Accessibility tests using @axe-core/playwright.
 // Verifies zero critical/serious violations on all key routes.
 // Run: npx playwright test tests/e2e/a11y.spec.ts
-import { test } from '@playwright/test'
+import { test } from './fixtures'
 import AxeBuilder from '@axe-core/playwright'
 
 // Helper: perform axe analysis and assert no critical/serious violations.

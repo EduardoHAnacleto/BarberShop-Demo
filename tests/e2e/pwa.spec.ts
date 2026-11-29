@@ -6,7 +6,7 @@
 //   1. beforeinstallprompt fires — app is considered installable by the browser
 //   2. Offline `/` — page title visible from service-worker cache
 //   3. Service-worker cache — /api/services/all served from SW on second visit
-import { test, expect } from '@playwright/test'
+import { test, expect } from './fixtures'
 
 // ── Test 1: PWA installability ────────────────────────────────────────────────
 test('fires beforeinstallprompt — app meets installability criteria', async ({ page }) => {

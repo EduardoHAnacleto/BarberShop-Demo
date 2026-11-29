@@ -44,6 +44,30 @@ async function adminToken(request: APIRequestContext): Promise<string> {
   return (await res.json()).token as string
 }
 
+/**
+ * Waits until Nuxt has hydrated the page it just loaded: the same signal
+ * @nuxt/test-utils' own waitForHydration reads, which Nuxt exposes in
+ * production builds too.
+ *
+ * Until then the server-rendered form is on screen but not yet Vue's. Text
+ * typed into it is wiped when v-model takes the inputs over, and a click on a
+ * button with no handler yet does nothing. page.goto resolves on the load
+ * event, and on this app hydration finishes 50-100 ms after it, so a test that
+ * typed straight away lost the race on some runs. The symptom was a login
+ * whose email field ended up empty: the browser's own `required` check
+ * blocked the submit, and the test timed out waiting for /admin, or for an
+ * error toast that never came.
+ */
+export async function waitForHydration(page: Page): Promise<void> {
+  await page.waitForFunction(
+    () => (window as unknown as { useNuxtApp?: () => { isHydrating: boolean } })
+      .useNuxtApp?.().isHydrating === false,
+    null,
+    // Bounded, so a page that never hydrates fails here and says so.
+    { timeout: 15_000 },
+  )
+}
+
 /** Signs in through the UI and waits for the admin surface. */
 export async function loginAsAdmin(page: Page): Promise<void> {
   await page.goto('/login')
@@ -374,6 +398,23 @@ interface WorkerFixtures {
 }
 
 export const test = base.extend<AppFixtures, WorkerFixtures>({
+  // Every navigation to one of the app's pages waits for hydration before the
+  // test can touch the page. See waitForHydration for the race this closes.
+  // In the fixture rather than in each spec, so a spec written tomorrow gets
+  // it without knowing it exists. Only goto: pwa.spec reloads offline, where
+  // a page may legitimately never hydrate.
+  page: async ({ page }, use) => {
+    const goto = page.goto.bind(page)
+    page.goto = async (url, options) => {
+      const response = await goto(url, options)
+      if (response?.headers()['content-type']?.includes('text/html')) {
+        await waitForHydration(page)
+      }
+      return response
+    }
+    await use(page)
+  },
+
   // The auth endpoint allows 30 requests per minute per IP. Signing in once
   // per test — twice, counting the UI form and the API call — pushed a full
   // run past that, and the throttled logins failed in ways that looked like

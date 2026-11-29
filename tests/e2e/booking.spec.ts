@@ -1,7 +1,7 @@
 // E2E tests for the public booking flow.
 // Precondition: API running at http://localhost:8080 with at least one service
 // and one worker configured (standard seed data).
-import { test, expect } from '@playwright/test'
+import { test, expect } from './fixtures'
 
 // ── Full booking flow ─────────────────────────────────────────────────────────
 
