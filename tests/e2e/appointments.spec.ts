@@ -19,6 +19,36 @@ async function pickFirstOption(page: import('@playwright/test').Page, inputId: s
   await listbox.getByRole('option').first().click()
 }
 
+/**
+ * Books two appointments of the test's own, under a customer nobody else
+ * uses, and narrows the table to them. Ticks both rows and returns.
+ *
+ * The batch tests used to tick the first two rows of the whole table, which
+ * were often bookings the other worker's tests were creating and deleting at
+ * that moment. When those rows vanished between ticking and confirming, the
+ * hub's refresh left the selection empty, and the batch went out with
+ * nothing in it. The day is far out, in a stretch no other spec books into
+ * (booking-rules uses 1000-4000 days, dashboard-charts 4100-4900), so a
+ * 60-minute delay cannot run into anyone else's booking.
+ */
+async function ownTwoRows(page: import('@playwright/test').Page, api: import('./fixtures').Fixtures) {
+  const customer = await api.customer()
+  const d = new Date()
+  d.setDate(d.getDate() + 5000 + Math.floor(Math.random() * 800))
+  while (d.getDay() !== 1) d.setDate(d.getDate() + 1)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const day = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+  await api.appointment(`${day}T09:00:00`, { customerId: customer.id })
+  await api.appointment(`${day}T09:30:00`, { customerId: customer.id })
+
+  await page.reload()
+  await page.fill('input[type="search"]', customer.name)
+  const checkboxes = page.locator('tbody input[type="checkbox"]')
+  await expect(checkboxes).toHaveCount(2)
+  await checkboxes.nth(0).check()
+  await checkboxes.nth(1).check()
+}
+
 // ── Auth fixture ──────────────────────────────────────────────────────────────
 
 // Logs in as admin before each test so the admin surface is accessible.
@@ -93,33 +123,23 @@ test.describe('appointments page', () => {
     await expect(page.locator('text=No appointments found')).toBeVisible()
   })
 
-  test('batch delay: selects 2 rows and delays them', async ({ page }) => {
-    const checkboxes = page.locator('tbody input[type="checkbox"]')
-    const total = await checkboxes.count()
-    if (total < 2) test.skip(true, 'Needs at least 2 appointments seeded')
-
-    await checkboxes.nth(0).check()
-    await checkboxes.nth(1).check()
+  test('batch delay: selects 2 rows and delays them', async ({ page, api }) => {
+    await ownTwoRows(page, api)
 
     await page.click('button:has-text("Delay")')
     await page.fill('input[type="number"]', '60')
     await page.click('button:has-text("Confirm")')
 
-    await expect(page.locator('.toast').first()).toBeVisible()
+    await expect(page.locator('.toast').first()).toContainText('Delayed 2 appointment(s)')
   })
 
-  test('batch cancel: selects 2 rows and cancels them', async ({ page }) => {
-    const checkboxes = page.locator('tbody input[type="checkbox"]')
-    const total = await checkboxes.count()
-    if (total < 2) test.skip(true, 'Needs at least 2 appointments seeded')
-
-    await checkboxes.nth(0).check()
-    await checkboxes.nth(1).check()
+  test('batch cancel: selects 2 rows and cancels them', async ({ page, api }) => {
+    await ownTwoRows(page, api)
 
     await page.click('button:has-text("Cancel all")')
     await expect(page.locator('text=Cancel all selected')).toBeVisible()
     await page.click('button:has-text("Cancel all"):last-of-type')
 
-    await expect(page.locator('.toast').first()).toBeVisible()
+    await expect(page.locator('.toast').first()).toContainText('Cancelled 2 appointment(s)')
   })
 })

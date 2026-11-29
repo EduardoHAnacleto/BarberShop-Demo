@@ -9,7 +9,8 @@
 // future slots, so it can never exercise a refusal; the guard that matters is
 // the one a racing client or a crafted request meets. Where the refusal is
 // also user-facing, the UI case lives alongside it.
-import { test, expect, seedSession, API_URL } from './fixtures'
+import type { APIRequestContext, APIResponse } from '@playwright/test'
+import { test, expect, seedSession, API_URL, type Fixtures } from './fixtures'
 
 /**
  * This run books into its own week of the calendar, far enough out that no
@@ -63,7 +64,38 @@ function fromNow(deltaDays: number, hhmm: string): string {
   return stamp(d, hhmm)
 }
 
-const CLIENT = { email: 'emily.johnson@example.com', password: 'Client@123' }
+/**
+ * The id of a service lasting exactly this many minutes. Looked up rather than
+ * assumed, because services.spec edits the seeded catalogue; created only when
+ * the shop has no such service.
+ */
+async function serviceLasting(api: Fixtures, request: APIRequestContext, minutes: number) {
+  const res = await request.get(`${API_URL}/api/services/all`, { headers: api.authHeaders() })
+  const services = await res.json() as Array<{ id: number; duration: number }>
+  return services.find((s) => s.duration === minutes)?.id
+    ?? (await api.service({ duration: minutes })).id
+}
+
+/** One appointment as the API holds it now. */
+async function readAppointment(api: Fixtures, request: APIRequestContext, id: number) {
+  const res = await request.get(`${API_URL}/api/appointments/${id}`, { headers: api.authHeaders() })
+  expect(res.status(), `GET /api/appointments/${id}`).toBe(200)
+  return await res.json() as { scheduledFor: string; status: number }
+}
+
+/**
+ * A refusal by a booking rule. Any 4xx, except the three that mean the request
+ * never reached one: signed out, not allowed, no such route or row. Those also
+ * leave the booking untouched, so the re-read that follows would pass with them.
+ */
+async function expectRefused(res: APIResponse, what: string) {
+  const status = res.status()
+  const detail = `${what}: expected a refusal, got ${status} ${await res.text()}`
+  expect(status >= 400 && status < 500, detail).toBe(true)
+  expect([401, 403, 404], detail).not.toContain(status)
+}
+
+const CLIENT ={ email: 'emily.johnson@example.com', password: 'Client@123' }
 
 test.describe('booking — the slot must still be available', () => {
   test('a second client cannot take a slot that is already booked', async ({ api }) => {
@@ -287,6 +319,40 @@ test.describe('rescheduling', () => {
     expect(slots).toContain('13:00')
     expect(slots).not.toContain('14:00')
   })
+
+  test('a delay that would overlap another booking is refused, and nothing moves', async ({ api, request }) => {
+    // The admin's "running late" button shifts a batch of bookings forward in
+    // place, and used to do it without asking whether the barber was free at
+    // the new time. The only thing that ever stopped it was the unique index
+    // on start time, so these two start half an hour apart: X collides with Y
+    // only once it has moved, and only an interval check can see that.
+    //
+    // Day 0 from 16:00, an afternoon no other case in this file books into.
+    // Thirty-minute bookings, looked up rather than assumed (see serviceLasting).
+    const serviceId = await serviceLasting(api, request, 30)
+    const x = await api.appointment(slot(0, '16:00'), { customerId: 1, serviceId })
+    const y = await api.appointment(slot(0, '16:30'), { customerId: 2, serviceId })
+
+    const delay = (idList: number[]) => request.post(`${API_URL}/api/appointments/delay`, {
+      data: { idList, timeSpan: '00:15:00' },
+      headers: api.authHeaders(),
+    })
+
+    // X alone, by a quarter of an hour: 16:15-16:45, straight across Y.
+    await expectRefused(await delay([x.id]), 'delaying X onto Y')
+    // Refused as a whole, not half-applied: X is where it was.
+    expect((await readAppointment(api, request, x.id)).scheduledFor.slice(0, 19)).toBe(slot(0, '16:00'))
+
+    // The same quarter-hour for both is fine: they move together and never
+    // meet, so the guard must not count a booking that is itself in the batch
+    // as being in the way. Fifteen minutes, not thirty, so neither lands on
+    // the other's old start time either — the unique index would refuse that
+    // whatever the overlap rule said, and this would fail for the wrong reason.
+    const together = await delay([x.id, y.id])
+    expect(together.status(), `delaying X and Y together: ${await together.text()}`).toBe(200)
+    expect((await readAppointment(api, request, x.id)).scheduledFor.slice(0, 19)).toBe(slot(0, '16:15'))
+    expect((await readAppointment(api, request, y.id)).scheduledFor.slice(0, 19)).toBe(slot(0, '16:45'))
+  })
 })
 
 test.describe('cancelling', () => {
@@ -324,6 +390,37 @@ test.describe('cancelling', () => {
     // Cancelling has to return the capacity, or a cancelled booking would
     // keep the barber's day blocked.
     expect(await grid()).toContain(firstFree)
+  })
+
+  test('a cancelled booking cannot be reactivated onto a slot taken since', async ({ api, request }) => {
+    // The other side of the case above. Cancelling gives the slot back, so
+    // someone else can take it; setting the cancelled booking back to
+    // Scheduled afterwards used to land it on top of them, because a status
+    // change never asked whether the barber was still free. X is an hour from
+    // 16:00 and Y a half-hour from 16:30: different start times, so the
+    // unique index cannot be what refuses it.
+    //
+    // Day 4 from 16:00, an afternoon no other case in this file books into.
+    const anHour = await serviceLasting(api, request, 60)
+    const halfAnHour = await serviceLasting(api, request, 30)
+    const setStatus = (id: number, status: number) =>
+      request.patch(`${API_URL}/api/appointments/${id}/status`, {
+        data: { status },
+        headers: api.authHeaders(),
+      })
+
+    const x = await api.appointment(slot(4, '16:00'), { customerId: 1, serviceId: anHour })
+    const cancelled = await setStatus(x.id, 3)
+    expect(cancelled.status(), `cancelling X: ${await cancelled.text()}`).toBe(200)
+
+    // X's hour is free again, so a half-hour inside it has to be bookable.
+    const y = await api.tryBook({
+      customerId: 2, workerId: 1, serviceId: halfAnHour, scheduledFor: slot(4, '16:30'), status: 0,
+    })
+    expect(y.status(), `booking Y into X's freed hour: ${await y.text()}`).toBe(201)
+
+    await expectRefused(await setStatus(x.id, 0), 'reactivating X across Y')
+    expect((await readAppointment(api, request, x.id)).status).toBe(3)
   })
 
   test('a client cancels from the portal and the card moves to past', async ({ page, api }) => {
