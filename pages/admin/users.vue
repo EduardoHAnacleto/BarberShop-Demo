@@ -39,6 +39,7 @@ type UserSortKey = 'role' | 'status' | 'lockout'
 
 const { sortKey, sortDir, toggleSort, sorted, paginated, loadMore } =
   useSortableList<User, UserSortKey>(filtered, {
+    resetOn: [searchQuery, roleFilter],
     defaultKey: 'role',
     pageSize: 20,
     comparators: {

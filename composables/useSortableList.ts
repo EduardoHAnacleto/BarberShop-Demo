@@ -4,6 +4,8 @@
 // same pageSize/reset/loadMore trio. The comparator map is the only genuinely
 // per-page part, so that is all a caller supplies now.
 
+import type { WatchSource } from 'vue'
+
 export type SortDirection = 'asc' | 'desc'
 
 export interface SortableListOptions<T, K extends string> {
@@ -20,6 +22,11 @@ export interface SortableListOptions<T, K extends string> {
   defaultKey: K
   /** Rows rendered before "Load more"; omit to disable pagination. */
   pageSize?: number
+  /**
+   * What the operator controls besides the ordering: search text, filters.
+   * Changing one starts the page over. A refresh of the data itself does not.
+   */
+  resetOn?: WatchSource[]
 }
 
 export function useSortableList<T, K extends string>(
@@ -58,9 +65,14 @@ export function useSortableList<T, K extends string>(
     visibleCount.value = opts.pageSize ?? Number.POSITIVE_INFINITY
   }
 
-  // Any change to the source list or the ordering starts the page over, so
-  // "Load more" cannot leave the operator paging through a stale window.
-  watch([items, sortKey, sortDir], resetPagination)
+  // The ordering or a filter changing starts the page over, so "Load more"
+  // cannot leave the operator paging through a window that no longer matches
+  // what they asked for. The data changing does not. These lists refetch after
+  // every save and on every SignalR push, and when that reset the page too,
+  // the table collapsed to its first page under whoever was reading it: the
+  // row just edited on page two vanished from view, and on the customers list
+  // every public booking did it again.
+  watch([sortKey, sortDir, ...(opts.resetOn ?? [])], resetPagination)
 
   return {
     sortKey,

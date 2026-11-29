@@ -20,9 +20,11 @@ const rows: Row[] = [
 
 function setup(items = rows, pageSize?: number) {
   const source = ref<Row[]>([...items])
+  const search = ref('')
   const list = useSortableList<Row, 'name' | 'when'>(source, {
     defaultKey: 'name',
     pageSize,
+    resetOn: [search],
     comparators: {
       name: (a, b, d) => d * a.name.localeCompare(b.name),
       // Nulls pinned last in both directions.
@@ -34,7 +36,7 @@ function setup(items = rows, pageSize?: number) {
       },
     },
   })
-  return { source, list }
+  return { source, search, list }
 }
 
 describe('toggleSort()', () => {
@@ -135,13 +137,26 @@ describe('pagination', () => {
     expect(list.paginated.value).toHaveLength(10)
   })
 
-  it('returns to the first page when the source list changes', async () => {
+  it('keeps the window when the data refreshes', async () => {
+    // The lists refetch after every save and on every SignalR push. Resetting
+    // then collapsed the table under whoever was reading page two.
     const { source, list } = setup(many, 10)
     list.loadMore()
     await nextTick()
     expect(list.paginated.value).toHaveLength(20)
 
-    source.value = many.slice(0, 15)
+    source.value = [...many]
+    await nextTick()
+    expect(list.paginated.value).toHaveLength(20)
+  })
+
+  it('returns to the first page when a filter changes', async () => {
+    const { search, list } = setup(many, 10)
+    list.loadMore()
+    await nextTick()
+    expect(list.paginated.value).toHaveLength(20)
+
+    search.value = 'row'
     await nextTick()
     expect(list.paginated.value).toHaveLength(10)
   })

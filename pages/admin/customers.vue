@@ -46,6 +46,7 @@ type CustomerSortKey = 'name' | 'dob'
 
 const { sortKey, sortDir, toggleSort, sorted, paginated, loadMore } =
   useSortableList<Customer, CustomerSortKey>(filtered, {
+    resetOn: [searchQuery],
     defaultKey: 'name',
     pageSize: 20,
     comparators: {

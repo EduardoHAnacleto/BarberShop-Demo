@@ -31,6 +31,7 @@ type ServiceSortKey = 'name' | 'duration' | 'price'
 
 const { sortKey, sortDir, toggleSort, sorted, paginated, loadMore } =
   useSortableList<Service, ServiceSortKey>(filtered, {
+    resetOn: [searchQuery],
     defaultKey: 'name',
     pageSize: 20,
     comparators: {

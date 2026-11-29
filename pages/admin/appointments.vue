@@ -68,6 +68,7 @@ type ApptSortKey = 'customer' | 'worker' | 'service' | 'scheduled' | 'status'
 
 const { sortKey, sortDir, toggleSort, sorted } =
   useSortableList<Appointment, ApptSortKey>(filtered, {
+    resetOn: [searchQuery, statusFilter, dateStart, dateEnd],
     defaultKey: 'scheduled',
     comparators: {
       customer: (a, b, d) => d * a.customerName.localeCompare(b.customerName),

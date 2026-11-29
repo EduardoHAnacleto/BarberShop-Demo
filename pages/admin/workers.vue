@@ -35,6 +35,7 @@ type WorkerSortKey = 'name' | 'position' | 'wage' | 'services'
 
 const { sortKey, sortDir, toggleSort, sorted, paginated, loadMore } =
   useSortableList<Worker, WorkerSortKey>(filtered, {
+    resetOn: [searchQuery],
     defaultKey: 'name',
     pageSize: 20,
     comparators: {
