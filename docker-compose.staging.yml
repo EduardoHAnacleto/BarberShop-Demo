@@ -195,6 +195,12 @@ services:
     environment:
       - NODE_ENV=production
       - NUXT_PUBLIC_API_BASE=http://api:8080
+      # The shop's clock, for the browser as well: what "today" is, the open
+      # and closed banner, calendar links. The API gets the same zone as
+      # Shop__TimeZone. Before this only the API did, and the frontend kept
+      # nuxt.config's Auckland default whatever the instance was set to, so a
+      # Sao Paulo shop showed "Closed" during its opening hours.
+      - NUXT_PUBLIC_SHOP_TIME_ZONE=${SHOP_TIMEZONE:-Pacific/Auckland}
     depends_on:
       api:
         condition: service_healthy

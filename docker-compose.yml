@@ -197,6 +197,12 @@ services:
       # Error reporting. Empty disables Sentry; setting it takes effect on
       # restart, no rebuild needed (it is runtimeConfig.public, not a build arg).
       - NUXT_PUBLIC_SENTRY_DSN=${SENTRY_DSN:-}
+      # The shop's clock, for the browser as well: what "today" is, the open
+      # and closed banner, calendar links. The API gets the same zone as
+      # Shop__TimeZone. Before this only the API did, and the frontend kept
+      # nuxt.config's Auckland default whatever the instance was set to, so a
+      # Sao Paulo shop showed "Closed" during its opening hours.
+      - NUXT_PUBLIC_SHOP_TIME_ZONE=${SHOP_TIMEZONE:-Pacific/Auckland}
     depends_on:
       api:
         condition: service_healthy
