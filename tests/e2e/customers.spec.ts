@@ -85,6 +85,20 @@ test.describe('customers page', () => {
     expect(saved.dateOfBirth).toBeNull()
   })
 
+  test('a customer saved without a date of birth shows none, not year 1', async ({ adminPage, api }) => {
+    // Customer defaulted to DateTime.MinValue, so every customer made without
+    // a date of birth (each booking through /book) was listed as born on
+    // Jan 01, 0001 and sorted as the oldest.
+    const customer = await api.customer()
+    await adminPage.reload()
+
+    await showOnly(adminPage, customer.name)
+    const row = rowFor(adminPage, customer.name)
+    await expect(row).toBeVisible()
+    await expect(row).toContainText('—')
+    await expect(row).not.toContainText('0001')
+  })
+
   test('deletes a customer via the trash icon', async ({ adminPage, api }) => {
     const customer = await api.customer()
     await adminPage.reload()

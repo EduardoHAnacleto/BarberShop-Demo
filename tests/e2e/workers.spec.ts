@@ -4,7 +4,7 @@
 // another copy and the table filled with duplicates from past runs. The edit
 // test renamed whichever worker sorted first — sometimes a seeded one other
 // specs rely on. Both now work on a worker this spec owns.
-import { test, expect, uniqueSuffix } from './fixtures'
+import { test, expect, uniqueSuffix, API_URL } from './fixtures'
 
 test.beforeEach(async ({ adminPage }) => {
   await adminPage.goto('/admin/workers')
@@ -81,6 +81,48 @@ test.describe('workers page', () => {
     // Scoped to this worker's row: another Head Stylist elsewhere in the
     // table would otherwise satisfy a table-wide assertion.
     await expect(row).toContainText('Head Stylist')
+  })
+
+  test('clearing the date of birth clears it, and the services stay', async ({ adminPage, api, request }) => {
+    // The API reads an omitted date of birth as "leave it as it is", so the
+    // form has to send null to clear one; it used to leave an empty field
+    // out of the body.
+    const worker = await api.worker({ dateOfBirth: '1990-05-01', servicesId: [1] })
+    await adminPage.reload()
+    await showOnly(adminPage, worker.name)
+
+    await rowFor(adminPage, worker.name).getByRole('button', { name: 'Edit worker' }).click()
+    await expect(adminPage.locator('#worker-dob')).toHaveValue('1990-05-01')
+    await adminPage.fill('#worker-dob', '')
+    await adminPage.click('button:has-text("Save")')
+    await expect(adminPage.locator('.toast').filter({ hasText: /updated/i })).toBeVisible()
+
+    const saved = await (await request.get(`${API_URL}/api/workers/${worker.id}`, {
+      headers: api.authHeaders(),
+    })).json() as { dateOfBirth: string | null; providedServices: Array<{ id: number }> }
+    expect(saved.dateOfBirth).toBeNull()
+    expect(saved.providedServices.map((s) => s.id)).toEqual([1])
+  })
+
+  test('a PUT that leaves the services out keeps them', async ({ api, request }) => {
+    // Through the real API and its JSON binding: servicesId used to default
+    // to an empty list, so a PUT without it took every service away and the
+    // barber vanished from the booking page.
+    const worker = await api.worker({ servicesId: [1] })
+    const headers = api.authHeaders()
+
+    const put = await request.put(`${API_URL}/api/workers/${worker.id}`, {
+      headers,
+      data: { name: worker.name, email: `w${uniqueSuffix()}@example.com`, wagePerHour: 31, position: 'Barber' },
+    })
+    expect(put.status(), await put.text()).toBe(204)
+
+    const saved = await (await request.get(`${API_URL}/api/workers/${worker.id}`, { headers })).json() as {
+      wagePerHour: number
+      providedServices: Array<{ id: number }>
+    }
+    expect(saved.wagePerHour).toBe(31)
+    expect(saved.providedServices.map((s) => s.id)).toEqual([1])
   })
 
   test('deletes a worker via the trash icon', async ({ adminPage, api }) => {

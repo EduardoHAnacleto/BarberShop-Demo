@@ -73,7 +73,8 @@ export interface Worker {
   address: string
   position: string
   wagePerHour: number
-  dateOfBirth: string
+  /** Null when it was never given. */
+  dateOfBirth: string | null
   /**
    * Write-only. Sent when creating or updating a worker to set which services
    * they perform; every read of /workers returns it as an empty array and puts
