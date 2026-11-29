@@ -68,6 +68,16 @@ const submitting = ref(false)
 // When set, the booking flow skips customer creation and reuses this record.
 const existingCustomerId = ref<number | null>(null)
 
+// The customer record this page created on an earlier attempt, and the contact
+// details it was created with. Reused only while the details are unchanged.
+let createdCustomer: { id: number; contactKey: string } | null = null
+
+// Identity of the contact details as typed, for comparing attempts. Email is
+// case-insensitive; surrounding whitespace is not a correction.
+function contactKey(payload: { name: string; email: string; phone: string }): string {
+  return JSON.stringify([payload.name.trim(), payload.email.trim().toLowerCase(), payload.phone.trim()])
+}
+
 // Pre-filled contact values resolved from the logged-in customer's profile.
 const prefill = reactive({ name: '', email: '', phone: '' })
 
@@ -153,14 +163,26 @@ function selectService(serviceId: number): void {
 
 // ── Worker selection ──────────────────────────────────────────────────────────
 
+// Monotonic request counter for the roster, same idea as the availability
+// guard below. Going to step 2, back, picking another service and forward
+// again leaves two roster requests in flight; the older one used to win by
+// finishing last, listing barbers for the previous service under the current
+// one, and whichever finished first switched the spinner off for both.
+let workersRequestId = 0
+
 async function fetchWorkersByService(serviceId: number): Promise<void> {
+  const requestId = ++workersRequestId
   workersLoading.value = true
   try {
-    workers.value = await api.workers.workersByService(serviceId)
+    const roster = await api.workers.workersByService(serviceId)
+    // Superseded, or the service changed while we waited: drop it.
+    if (requestId !== workersRequestId || selectedService.value?.id !== serviceId) return
+    workers.value = roster
   } catch (err: unknown) {
+    if (requestId !== workersRequestId) return
     toast.error(apiErrorMessage(err, t('booking.failedToLoadWorkers')))
   } finally {
-    workersLoading.value = false
+    if (requestId === workersRequestId) workersLoading.value = false
   }
 }
 
@@ -291,8 +313,11 @@ async function handleConfirm(
   try {
     // 1. Reuse the logged-in customer's record when available; otherwise create one.
     let customerId: number
+    const key = contactKey(payload)
     if (existingCustomerId.value !== null) {
       customerId = existingCustomerId.value
+    } else if (createdCustomer && createdCustomer.contactKey === key) {
+      customerId = createdCustomer.id
     } else {
       const customer = await api.customers.create({
         name: payload.name,
@@ -306,7 +331,14 @@ async function handleConfirm(
       // another duplicate: four attempts at four different times left four
       // Customer rows for one person, three of them orphaned with no
       // appointment, skewing the new-customer report and duplicating marketing.
-      existingCustomerId.value = customer.id
+      //
+      // Keyed by the contact details it was created with. It used to be reused
+      // unconditionally, so a retry with a corrected email or phone (a typo
+      // noticed after the 409) silently booked under the first, wrong record:
+      // the confirmation and reminders went to the address the customer had
+      // just fixed. A visitor cannot edit a customer record, so changed
+      // details get a fresh one.
+      createdCustomer = { id: customer.id, contactKey: key }
     }
 
     // 2. Build the ISO scheduledFor string from the selected date + time.
