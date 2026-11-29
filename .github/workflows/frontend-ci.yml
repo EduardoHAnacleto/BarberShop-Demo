@@ -170,7 +170,14 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     needs: [e2e, lighthouse]
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && vars.DEPLOY_ENABLED == 'true'
+    # e2e runs only when E2E_ENABLED is set. A skipped job used to block this
+    # one, so turning DEPLOY_ENABLED on by itself silently deployed nothing.
+    # A skipped e2e is accepted now; a failed one still stops the deploy.
+    if: >-
+      always()
+      && needs.lighthouse.result == 'success'
+      && (needs.e2e.result == 'success' || needs.e2e.result == 'skipped')
+      && github.ref == 'refs/heads/main' && github.event_name == 'push' && vars.DEPLOY_ENABLED == 'true'
     steps:
       - uses: actions/checkout@v4
       - name: Deploy to production
