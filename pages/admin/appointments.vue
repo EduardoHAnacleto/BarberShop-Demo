@@ -60,16 +60,24 @@ const filtered = computed(() => {
   })
 })
 
-// ── Sort ──────────────────────────────────────────────────────────────────
-// No pageSize here, unlike the other admin tables: batch selection acts on
-// what is on screen, so hiding rows behind "Load more" would let the selection
-// count and the visible rows disagree.
+// ── Sort + pagination ──────────────────────────────────────────────────────
+// Paged like the other admin tables. This one used to render every booking
+// the shop ever had, so the page got slower with each one: at 1,650 rows
+// every save and every realtime push re-rendered all of them, and the browser
+// stalled for seconds at a time. Batch selection follows what is on screen
+// (see selectedVisible), so a row hidden behind "Show more" is never acted
+// on and the count in the action bar is always the rows that will be.
 type ApptSortKey = 'customer' | 'worker' | 'service' | 'scheduled' | 'status'
 
-const { sortKey, sortDir, toggleSort, sorted } =
+const PAGE_SIZE = 50
+
+const { sortKey, sortDir, toggleSort, sorted, paginated, loadMore } =
   useSortableList<Appointment, ApptSortKey>(filtered, {
-    resetOn: [searchQuery, statusFilter, dateStart, dateEnd],
+    // workerFilter too: without it, picking another barber kept whatever
+    // page depth the previous one had been read to.
+    resetOn: [searchQuery, statusFilter, workerFilter, dateStart, dateEnd],
     defaultKey: 'scheduled',
+    pageSize: PAGE_SIZE,
     comparators: {
       customer: (a, b, d) => d * a.customerName.localeCompare(b.customerName),
       worker: (a, b, d) => d * a.workerName.localeCompare(b.workerName),
@@ -95,23 +103,28 @@ watch([searchQuery, statusFilter, workerFilter, dateStart, dateEnd], () => {
 })
 
 // Defence in depth for the actions themselves: even if a row leaves the
-// filtered set some other way, only what the operator can currently see is
-// ever acted upon.
+// rows on screen some other way (a filter, a sort that starts the page over,
+// a refresh that drops it), only what the operator can currently see is ever
+// acted upon.
+const visibleIds = computed(() => new Set(paginated.value.map((a) => a.id)))
+
 const selectedVisible = computed(() =>
-  selected.value.filter((id) => filtered.value.some((a) => a.id === id)),
+  selected.value.filter((id) => visibleIds.value.has(id)),
 )
 
-// True when every filtered row is selected.
+// True when every row on screen is selected.
 const allSelected = computed(() =>
-  filtered.value.length > 0 && filtered.value.every((a) => selected.value.includes(a.id)),
+  paginated.value.length > 0 && paginated.value.every((a) => selected.value.includes(a.id)),
 )
 
-// Toggles the select-all state based on current filter result.
+// Selects every row on screen, or clears the selection. Not the rows behind
+// "Show more": those are not on screen, so they are not the operator's
+// selection to act on.
 function toggleAll(): void {
   if (allSelected.value) {
     selected.value = []
   } else {
-    selected.value = filtered.value.map((a) => a.id)
+    selected.value = paginated.value.map((a) => a.id)
   }
 }
 
@@ -465,7 +478,7 @@ onMounted(() => {
           </tr>
 
           <!-- Data rows -->
-          <tr v-for="a in sorted" v-else :key="a.id">
+          <tr v-for="a in paginated" v-else :key="a.id">
             <td>
               <input
                 type="checkbox"
@@ -493,6 +506,21 @@ onMounted(() => {
           </tr>
         </tbody>
       </table>
+    </div>
+
+    <!-- Pagination footer -->
+    <div v-if="sorted.length > 0" class="flex items-center justify-between px-1">
+      <span class="text-xs text-muted font-mono">
+        Showing {{ paginated.length }} of {{ sorted.length }}
+      </span>
+      <button
+        v-if="paginated.length < sorted.length"
+        type="button"
+        class="btn-ghost btn-sm"
+        @click="loadMore"
+      >
+        Show {{ PAGE_SIZE }} more
+      </button>
     </div>
 
     <!-- Create / Edit modal -->
