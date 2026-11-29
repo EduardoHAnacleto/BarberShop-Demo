@@ -415,8 +415,14 @@ export default defineNuxtConfig({
         // NetworkFirst keeps the offline benefit for the booking flow — the
         // cache still answers when the network does not — while anyone online
         // sees what they just did.
+        //
+        // Services only. The workers list now depends on who asks: an admin
+        // gets each barber's personal details, everyone else only the public
+        // fields. A cache keyed by URL alone would hand the admin's copy to
+        // the next visitor on a shared browser whenever the network was slow
+        // or down, which would undo that protection.
         {
-          urlPattern: /\/api\/(services|workers)\/all/i,
+          urlPattern: /\/api\/services\/all/i,
           handler: 'NetworkFirst',
           options: {
             cacheName: 'api-static',
