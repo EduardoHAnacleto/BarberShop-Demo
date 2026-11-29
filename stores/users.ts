@@ -23,17 +23,29 @@ export const useUsersStore = defineStore('users', () => {
 
   // ── Actions ────────────────────────────────────────────────────────────────
 
+  // Each fetchAll takes a ticket; only the newest one may write, as in
+  // useResourceCrud. This store was written apart from it and never got the
+  // guard: the list is refetched on every push from the users hub, and an
+  // older, slower answer landing last overwrote the newer one.
+  let requestSeq = 0
+
   // Loads every user from the API.
   async function fetchAll(): Promise<void> {
-    loading.value = true
+    const seq = ++requestSeq
+    // Only while there is nothing on screen yet, as in useResourceCrud: a
+    // refetch over rows already loaded must not swap them for skeletons.
+    if (items.value.length === 0) loading.value = true
     error.value = null
     try {
       // Not a list means not data, whatever the status: see expectList.
-      items.value = expectList(await api.users.all())
+      const data = expectList<User>(await api.users.all())
+      if (seq !== requestSeq) return
+      items.value = data
     } catch (e: unknown) {
+      if (seq !== requestSeq) return
       error.value = (e as Error).message
     } finally {
-      loading.value = false
+      if (seq === requestSeq) loading.value = false
     }
   }
 

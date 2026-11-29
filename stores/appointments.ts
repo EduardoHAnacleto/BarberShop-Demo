@@ -40,7 +40,12 @@ export const useAppointmentsStore = defineStore('appointments', () => {
   // Loads every appointment from the API, replacing the local list.
   async function fetchAll(): Promise<void> {
     const seq = ++requestSeq
-    loading.value = true
+    // Only while there is nothing on screen yet. A refetch over rows already
+    // loaded (after every save, on every realtime push) used to set it too,
+    // and the admin tables swapped their rows for skeletons until the answer
+    // came back: the row an operator was about to click vanished under the
+    // pointer, as often as the hub pushed.
+    if (items.value.length === 0) loading.value = true
     error.value = null
     try {
       // Not a list means not data, whatever the status: see expectList.

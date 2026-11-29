@@ -71,6 +71,45 @@ describe('users store — fetchAll()', () => {
     expect(store.items).toEqual([])
   })
 
+  it('shows loading on the first load, not on a refetch over rows already loaded', async () => {
+    // users has its own fetchAll, apart from useResourceCrud.
+    const store = useUsersStore()
+
+    let resolveFirst!: (v: unknown) => void
+    mockApiAll.mockImplementationOnce(() => new Promise((r) => { resolveFirst = r }))
+    const first = store.fetchAll()
+    expect(store.loading).toBe(true)
+    resolveFirst([makeUser({ id: 1 })])
+    await first
+    expect(store.loading).toBe(false)
+
+    let resolveSecond!: (v: unknown) => void
+    mockApiAll.mockImplementationOnce(() => new Promise((r) => { resolveSecond = r }))
+    const second = store.fetchAll()
+    expect(store.loading).toBe(false)
+    expect(store.items).toHaveLength(1)
+    resolveSecond([makeUser({ id: 1 }), makeUser({ id: 2 })])
+    await second
+    expect(store.items).toHaveLength(2)
+  })
+
+  it('keeps the newest list when an older fetch answers last', async () => {
+    const store = useUsersStore()
+
+    let resolveOlder!: (v: unknown) => void
+    mockApiAll
+      .mockImplementationOnce(() => new Promise((r) => { resolveOlder = r }))
+      .mockResolvedValueOnce([makeUser({ id: 1 }), makeUser({ id: 2 })])
+
+    const older = store.fetchAll()
+    await store.fetchAll()
+    resolveOlder([makeUser({ id: 1 })])
+    await older
+
+    expect(store.items.map((u) => u.id)).toEqual([1, 2])
+    expect(store.loading).toBe(false)
+  })
+
   it('populates items and clears loading on success', async () => {
     mockApiAll.mockResolvedValueOnce([makeUser({ id: 1 }), makeUser({ id: 2 })])
 
