@@ -71,7 +71,17 @@ async function handleRegister(): Promise<void> {
     })
 
     // Hydrate auth state from the returned token so the user is logged in.
-    setToken(res.token)
+    //
+    // The result matters. This used to be ignored, so a token the client could
+    // not use still showed "Account created! Redirecting…", and three seconds
+    // later the redirect to /my met the auth guard with no session and landed
+    // on /login — success announced, then taken back with no explanation. The
+    // account does exist at this point; only signing in failed, so say exactly
+    // that and leave the visitor where the sign-in link is.
+    if (!setToken(res.token)) {
+      toast.error(t('register.signInFailed'))
+      return
+    }
 
     registered.value = true
 

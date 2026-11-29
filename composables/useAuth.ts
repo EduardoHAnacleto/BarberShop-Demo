@@ -4,7 +4,7 @@
 import { jwtDecode } from 'jwt-decode'
 import type { AuthResponse } from '~/types'
 import { markGoogleSignOut } from '~/utils/googleSignIn'
-import { emptyAuthState, type AuthState } from '~/composables/authState'
+import { emptyAuthState, readTokenCookie, type AuthState } from '~/composables/authState'
 
 // .NET's default JwtSecurityTokenHandler emits role under the long Microsoft
 // claim URI rather than the short "role" key. We accept either so the same
@@ -101,9 +101,15 @@ export function useAuth() {
   // this code path runs during the setup of any component that calls useAuth(),
   // so navigating from it would eject a visitor reading the public home page
   // to /login for no reason they could perceive.
-  const existingToken = tokenCookie().value
-  if (import.meta.client && existingToken && !state.value.token) {
-    _hydrate(existingToken)
+  //
+  // Read without subscribing (see readTokenCookie). This body runs on every
+  // useAuth() call, and the admin route guard makes one on every navigation,
+  // inside the app-wide scope that is never disposed: the tokenCookie() that
+  // stood here left a cookie listener and a watcher behind each time, only to
+  // read one value. On the server nothing is hydrated, so nothing is read.
+  if (import.meta.client && !state.value.token) {
+    const existingToken = readTokenCookie()
+    if (existingToken) _hydrate(existingToken)
   }
 
   // ── Public actions ───────────────────────────────────────────────────────
@@ -212,9 +218,12 @@ export function useAuth() {
   // The subject (user ID) from the decoded JWT, or null if not authenticated.
   const userId = computed(() => state.value.userId)
 
-  // Hydrates auth state from an externally obtained token (e.g. registration response).
-  function setToken(token: string): void {
-    _hydrate(token)
+  // Hydrates auth state from an externally obtained token (e.g. registration
+  // response). Returns false, having cleared the session, when the token is
+  // unusable — the same contract as login(), so a caller cannot report a
+  // sign-in that did not happen.
+  function setToken(token: string): boolean {
+    return _hydrate(token)
   }
 
   return { login, loginWithGoogle, logout, setToken, isLoggedIn, isAdmin, userEmail, userId }

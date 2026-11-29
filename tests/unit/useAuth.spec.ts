@@ -317,3 +317,26 @@ describe('useAuth — loginWithGoogle()', () => {
     expect(cookieStore['bs_token']).toBe(token)
   })
 })
+
+describe('useAuth — setToken()', () => {
+  // register.vue acts on this result; it used to be void, so a page holding an
+  // unusable token had no way to tell it had not signed anyone in.
+  it('returns true and signs in with a usable token', () => {
+    const token = makeToken({ role: 'Client', email: 'new@b.com' })
+
+    const { setToken, isLoggedIn } = useAuth()
+
+    expect(setToken(token)).toBe(true)
+    expect(isLoggedIn.value).toBe(true)
+    expect(cookieStore['bs_token']).toBe(token)
+  })
+
+  it('returns false and leaves nobody signed in with an unusable token', () => {
+    const { setToken, isLoggedIn } = useAuth()
+
+    expect(setToken(makeExpiredToken())).toBe(false)
+    expect(setToken('not-a-jwt')).toBe(false)
+    expect(isLoggedIn.value).toBe(false)
+    expect(cookieStore['bs_token']).toBeFalsy()
+  })
+})

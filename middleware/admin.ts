@@ -2,6 +2,10 @@
 // Unauthenticated visitors go to /login; authenticated non-admins go to /.
 // Applied via definePageMeta({ middleware: 'admin' }) on all /admin/* pages.
 export default defineNuxtRouteMiddleware((to) => {
+  // Runs on every navigation, inside the app-wide scope that is never
+  // disposed. useAuth() reads the session cookie there without subscribing to
+  // it, which is what keeps this from leaving a listener behind on each one —
+  // see readTokenCookie.
   const { isLoggedIn, isAdmin } = useAuth()
 
   // Redirect unauthenticated users to the login page first, preserving where

@@ -29,28 +29,13 @@ import type {
   WaitlistEntry,
   WaitlistRequest,
 } from '~/types'
+import { readTokenCookie } from '~/composables/authState'
 
 // Module-level singleton — client-side only (see useApi() below). A Nitro
 // server process handles many concurrent requests from different users in
 // the same JS runtime, so a module-level instance there would leak across
 // requests; a browser tab has exactly one user, so caching here is safe.
 let _clientAxios: AxiosInstance | null = null
-
-// Reads the auth cookie straight from document.cookie.
-//
-// Deliberately NOT useCookie(): every useCookie() call registers a listener on
-// window.cookieStore (or a BroadcastChannel) plus a watcher, and only registers
-// its cleanup when there is an active Vue effect scope. Axios interceptors run
-// in a microtask, where the scope has already been restored — so nothing was
-// ever cleaned up. A busy admin session issuing a few hundred requests
-// accumulated a few hundred permanent listeners, each one re-running on every
-// cookie write anywhere in the app, and the tab got slower through the day with
-// nothing in the console to explain it.
-function readTokenCookie(): string | null {
-  if (import.meta.server || typeof document === 'undefined') return null
-  const match = document.cookie.match(/(?:^|;\s*)bs_token=([^;]*)/)
-  return match?.[1] ? decodeURIComponent(match[1]) : null
-}
 
 // True while a 401-triggered redirect is already on its way, so a burst of
 // parallel failures produces one navigation instead of one per request.
