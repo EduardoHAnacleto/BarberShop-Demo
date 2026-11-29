@@ -6,6 +6,7 @@ import type { Appointment } from '~/types'
 import { AppointmentStatus } from '~/types'
 import { isInDateRange, byScheduledTime } from '~/utils/appointmentFilters'
 import type { DateFilter } from '~/utils/appointmentFilters'
+import { zonedNowWallClock } from '~/utils/localDate'
 
 definePageMeta({ layout: 'default', middleware: 'auth' })
 
@@ -48,9 +49,19 @@ const filter = ref<DateFilter>('all')
 // reclassified when a hub push happened to refetch the list.
 const now = useNow({ interval: 30_000 })
 
+// "Now" as read on the shop's clock, "YYYY-MM-DDTHH:mm:ss" — the same format
+// as scheduledFor, which is the shop's naive wall-clock, so the two compare
+// correctly as plain strings (as on /my). `new Date(scheduledFor)` read it on
+// the device's clock instead: on a phone or tablet set to another zone, a
+// customer due later in the day showed under "Running late" (ahead of the
+// shop), or one already waiting stayed under "Upcoming" (behind it) — and
+// "Today" listed the wrong day's bookings for part of every day.
+const shopTimeZone = useRuntimeConfig().public.shopTimeZone as string
+const shopNow = computed(() => zonedNowWallClock(shopTimeZone, now.value))
+
 // Keeps only appointments whose scheduledFor falls inside the selected period.
 const filtered = computed(() =>
-  appointments.value.filter((a) => isInDateRange(a.scheduledFor, filter.value, now.value)),
+  appointments.value.filter((a) => isInDateRange(a.scheduledFor, filter.value, shopNow.value)),
 )
 
 // Late: still Scheduled but the start time has passed.
@@ -66,7 +77,7 @@ const late = computed(() =>
     .filter(
       (a) =>
         a.status === AppointmentStatus.Scheduled
-        && new Date(a.scheduledFor) <= now.value,
+        && a.scheduledFor <= shopNow.value,
     )
     .sort((a, b) => byScheduledTime(a, b, 'asc')),
 )
@@ -76,7 +87,7 @@ const upcoming = computed(() =>
   filtered.value
     .filter(
       (a) =>
-        a.status === AppointmentStatus.Scheduled && new Date(a.scheduledFor) > now.value,
+        a.status === AppointmentStatus.Scheduled && a.scheduledFor > shopNow.value,
     )
     .sort((a, b) => byScheduledTime(a, b, 'asc')),
 )

@@ -5,8 +5,8 @@
 // The card renders nothing when the list is empty, so the page does not need
 // its own v-if around it — one less piece of layout logic in a template that
 // already carries three top-level branches.
-import dayjs from 'dayjs'
 import type { WaitlistEntry } from '~/types'
+import { formatWallClock } from '~/utils/localDate'
 
 defineProps<{
   entries: WaitlistEntry[]
@@ -15,6 +15,14 @@ defineProps<{
 }>()
 
 defineEmits<{ leave: [id: number] }>()
+
+const { locale } = useI18n()
+
+// The preferred day in the reader's language. A dayjs format string printed
+// English month names whatever language the portal was in.
+function fmtDate(isoDate: string): string {
+  return formatWallClock(isoDate, locale.value, { month: 'short', day: '2-digit', year: 'numeric' }) ?? isoDate
+}
 </script>
 
 <template>
@@ -27,10 +35,12 @@ defineEmits<{ leave: [id: number] }>()
         class="flex items-center justify-between gap-4 text-sm"
       >
         <div>
-          <p class="text-primary">{{ entry.serviceName }} with {{ entry.workerName }}</p>
+          <p class="text-primary">
+            {{ $t('myAccount.waitlistEntry', { service: entry.serviceName, worker: entry.workerName }) }}
+          </p>
           <p class="text-muted text-xs mt-0.5">
-            {{ dayjs(entry.preferredDate).format('MMM DD, YYYY') }}
-            <span v-if="entry.notified" class="text-emerald-400 ml-1">· Notified</span>
+            {{ fmtDate(entry.preferredDate) }}
+            <span v-if="entry.notified" class="text-emerald-400 ml-1">· {{ $t('myAccount.waitlistNotified') }}</span>
           </p>
         </div>
         <button
@@ -39,7 +49,7 @@ defineEmits<{ leave: [id: number] }>()
           :disabled="leavingId === entry.id"
           @click="$emit('leave', entry.id)"
         >
-          {{ leavingId === entry.id ? 'Leaving…' : 'Leave waitlist' }}
+          {{ leavingId === entry.id ? $t('myAccount.leavingWaitlist') : $t('myAccount.leaveWaitlist') }}
         </button>
       </li>
     </ul>

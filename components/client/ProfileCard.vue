@@ -68,7 +68,7 @@ defineExpose({ exitEdit: cancelEdit })
     <div v-if="loyalty" class="mb-4 p-3 rounded-lg border border-gold-500/20 bg-gold-500/5">
       <div class="flex items-center justify-between text-sm">
         <span class="text-secondary">{{ $t('myAccount.loyaltyProgress') }}</span>
-        <span class="font-mono text-xs text-muted">{{ loyalty.completedVisits }} completed visits</span>
+        <span class="font-mono text-xs text-muted">{{ $t('myAccount.completedVisits', { count: loyalty.completedVisits }, loyalty.completedVisits) }}</span>
       </div>
       <div class="mt-2 h-2 rounded-full bg-raised overflow-hidden">
         <div
@@ -124,7 +124,7 @@ defineExpose({ exitEdit: cancelEdit })
       </div>
       <div class="flex gap-3">
         <button type="submit" class="btn-primary" :disabled="saving">
-          {{ saving ? 'Saving…' : 'Save changes' }}
+          {{ saving ? $t('common.saving') : $t('myAccount.saveChanges') }}
         </button>
         <button type="button" class="btn-ghost" @click="cancelEdit">{{ $t('common.cancel') }}</button>
       </div>

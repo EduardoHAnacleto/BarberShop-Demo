@@ -259,7 +259,7 @@ async function saveProfile(values: {
     profileCardRef.value?.exitEdit()
     toast.success(t('myAccount.profileUpdated'))
   } catch (err: unknown) {
-    toast.error(apiErrorMessage(err, 'Update failed'))
+    toast.error(apiErrorMessage(err, t('myAccount.profileUpdateFailed')))
   } finally {
     saving.value = false
   }
@@ -267,9 +267,10 @@ async function saveProfile(values: {
 
 // ── Appointment classification ────────────────────────────────────────────────
 
-// Keeps only appointments whose scheduledFor falls inside the selected period.
+// Keeps only appointments whose scheduledFor falls inside the selected period
+// — of the shop's calendar, for the same reason as Upcoming/Past below.
 const filtered = computed(() =>
-  appointments.value.filter((a) => isInDateRange(a.scheduledFor, filter.value, now.value)),
+  appointments.value.filter((a) => isInDateRange(a.scheduledFor, filter.value, shopNow.value)),
 )
 
 // Upcoming: Scheduled status with a future date, OR currently OnGoing.
@@ -307,7 +308,7 @@ async function cancelAppointment(id: number): Promise<void> {
     if (appt) appt.status = AppointmentStatus.Cancelled
     toast.success(t('myAccount.appointmentCancelled'))
   } catch (err: unknown) {
-    toast.error(apiErrorMessage(err, 'Could not cancel appointment'))
+    toast.error(apiErrorMessage(err, t('myAccount.cancelFailed')))
   } finally {
     cancellingId.value = null
   }
@@ -325,7 +326,7 @@ async function leaveWaitlist(id: number): Promise<void> {
     waitlist.value = waitlist.value.filter((w) => w.id !== id)
     toast.success(t('myAccount.waitlistRemoved'))
   } catch (err: unknown) {
-    toast.error(apiErrorMessage(err, 'Could not leave the waitlist'))
+    toast.error(apiErrorMessage(err, t('myAccount.leaveWaitlistFailed')))
   } finally {
     leavingWaitlistId.value = null
   }

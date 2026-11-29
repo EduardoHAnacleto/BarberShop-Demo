@@ -91,7 +91,8 @@
     "creating": "Creating account…",
     "createAccount": "Create account",
     "alreadyHaveAccount": "Already have an account?",
-    "failed": "Registration failed. Please try again."
+    "failed": "Registration failed. Please try again.",
+    "signInFailed": "Your account was created, but we couldn't sign you in. Please sign in with your new password."
   },
   "staffLogin": {
     "signingInAs": "Signing in as {role}",
@@ -188,7 +189,9 @@
     "fullName": "Full Name",
     "phone": "Phone",
     "booking": "Booking…",
-    "confirmBooking": "Confirm Booking"
+    "confirmBooking": "Confirm Booking",
+    "detailsFromAccount": "These are the details on your account.",
+    "editInMyAccount": "Change them in My Account"
   },
   "starRating": {
     "noReviews": "No reviews",
@@ -249,7 +252,8 @@
   "appointmentCard": {
     "withWorker": "with {worker}",
     "cancelling": "Cancelling…",
-    "cancelAppointment": "Cancel appointment"
+    "cancelAppointment": "Cancel appointment",
+    "dateAtTime": "{date} at {time}"
   },
   "myAccount": {
     "title": "My Account",
@@ -302,6 +306,23 @@
     "appointmentCancelled": "Appointment cancelled",
     "submitReview": "Submit review",
     "changingPassword": "Changing…",
-    "updatePassword": "Update password"
+    "updatePassword": "Update password",
+    "waitlistEntry": "{service} with {worker}",
+    "waitlistNotified": "Notified",
+    "leavingWaitlist": "Leaving…",
+    "leaveWaitlist": "Leave waitlist",
+    "profileUpdateFailed": "Could not update your profile",
+    "cancelFailed": "Could not cancel the appointment",
+    "leaveWaitlistFailed": "Could not leave the waitlist",
+    "completedVisits": "{count} completed visit | {count} completed visits",
+    "saveChanges": "Save changes"
+  },
+  "dateFilter": {
+    "ariaLabel": "Filter appointments by period",
+    "all": "All",
+    "day": "Today",
+    "week": "This week",
+    "month": "This month",
+    "year": "This year"
   }
 }

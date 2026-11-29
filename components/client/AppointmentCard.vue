@@ -3,9 +3,9 @@
 // Shows service, worker, date/time, status badge, and an optional cancel button.
 import type { Appointment } from '~/types'
 import { AppointmentStatus } from '~/types'
-import dayjs from 'dayjs'
+import { formatWallClock } from '~/utils/localDate'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 defineProps<{
   // The appointment to display.
@@ -21,9 +21,15 @@ const emit = defineEmits<{
   (e: 'cancel', id: number): void
 }>()
 
-// Formats an ISO date-time string as "Mon DD, YYYY at HH:mm".
+// "Nov 29, 2026 at 10:00" in English, "29 de nov. de 2026 às 10:00" in
+// Portuguese. This was a dayjs format string, which has English month names
+// and a literal "at" built in, so a client reading the portal in Portuguese
+// still saw every booking dated in English. The clock stays 24-hour in both,
+// as it was.
 function fmtDateTime(iso: string): string {
-  return dayjs(iso).format('MMM DD, YYYY [at] HH:mm')
+  const date = formatWallClock(iso, locale.value, { month: 'short', day: '2-digit', year: 'numeric' })
+  const time = formatWallClock(iso, locale.value, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+  return date && time ? t('appointmentCard.dateAtTime', { date, time }) : iso
 }
 
 // Maps a numeric status to the badge CSS class and localised label.

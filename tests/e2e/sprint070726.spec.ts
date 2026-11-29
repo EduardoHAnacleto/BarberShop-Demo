@@ -253,7 +253,8 @@ test.describe('sprint §5.7 — loyalty', () => {
     await page.goto('/my')
 
     await expect(page.getByText('Loyalty progress')).toBeVisible()
-    await expect(page.getByText(/completed visits/)).toBeVisible()
+    // Singular for exactly one visit: the count is pluralised per locale.
+    await expect(page.getByText(/\d+ completed visits?/)).toBeVisible()
   })
 })
 

@@ -125,6 +125,37 @@ export function shopDate(timeZone: string, now: Date = new Date()): string {
   return zonedNowWallClock(timeZone, now).slice(0, 10)
 }
 
+/**
+ * Formats a shop wall-clock string ("YYYY-MM-DDTHH:mm[:ss]") or a calendar day
+ * ("YYYY-MM-DD") in `locale`, showing exactly the date and time it holds.
+ *
+ * The digits are read as UTC and rendered in UTC, so no time zone touches them
+ * on the way: what the shop booked is what the reader sees, whatever zone the
+ * browser is in. `new Date(iso).toLocaleString()` reads the string in the
+ * browser's zone instead, which shifts a date-only value to the day before west
+ * of UTC, and moves a time that does not exist on the browser's clock (the hour
+ * skipped when daylight saving starts) by an hour.
+ *
+ * Returns null for anything that is neither shape, so the caller can fall back
+ * to the raw string rather than render "Invalid Date".
+ */
+export function formatWallClock(
+  iso: string,
+  locale: string,
+  options: Intl.DateTimeFormatOptions,
+): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?$/.exec(iso.trim())
+  if (!m) return null
+
+  const asUtc = new Date(Date.UTC(
+    Number(m[1]), Number(m[2]) - 1, Number(m[3]),
+    Number(m[4] ?? 0), Number(m[5] ?? 0), Number(m[6] ?? 0),
+  ))
+  if (Number.isNaN(asUtc.getTime())) return null
+
+  return new Intl.DateTimeFormat(locale, { ...options, timeZone: 'UTC' }).format(asUtc)
+}
+
 /** Day of week (0 = Sunday) for *now*, as read on the clock in `timeZone`. */
 export function zonedDayOfWeek(timeZone: string, now: Date = new Date()): number {
   const name = new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short' }).format(now)

@@ -55,15 +55,15 @@ vi.mock('~/components/layout/PublicNavbar.vue', () => ({
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────
 
-function appt(scheduledFor: string): Appointment {
+function appt(scheduledFor: string, id = 1, serviceName = 'Haircut'): Appointment {
   return {
-    id: 1,
+    id,
     workerId: 3,
     workerName: 'John Carter',
     customerId: 7,
     customerName: 'Alice Silva',
     serviceId: 5,
-    serviceName: 'Haircut',
+    serviceName,
     scheduledFor,
     status: AppointmentStatus.Scheduled,
     extraDetails: '',
@@ -122,6 +122,24 @@ describe("/my — the shop's clock decides Upcoming vs Past", () => {
 
     expect(wrapper.text()).not.toContain('No upcoming appointments')
     expect(wrapper.text()).toContain('No past appointments yet')
+  })
+})
+
+describe("/my — the period filter follows the shop's calendar", () => {
+  it("\"Today\" shows the shop's today, not the browser's", async () => {
+    // It is the 29th in Kiritimati and still the 28th on the browser's
+    // calendar, which is the day "Today" used to list.
+    shop.zone = 'Pacific/Kiritimati'
+    api.appointments = [
+      appt('2026-11-29T09:00:00', 1, 'Shop-today cut'),
+      appt('2026-11-28T17:00:00', 2, 'Shop-yesterday cut'),
+    ]
+
+    const wrapper = await mountPage()
+    await wrapper.findAll('button').find((b) => b.text() === 'Today')!.trigger('click')
+
+    expect(wrapper.text()).toContain('Shop-today cut')
+    expect(wrapper.text()).not.toContain('Shop-yesterday cut')
   })
 })
 

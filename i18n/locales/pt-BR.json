@@ -91,7 +91,8 @@
     "creating": "Criando conta…",
     "createAccount": "Criar conta",
     "alreadyHaveAccount": "Já tem uma conta?",
-    "failed": "Falha no cadastro. Tente novamente."
+    "failed": "Falha no cadastro. Tente novamente.",
+    "signInFailed": "Sua conta foi criada, mas não conseguimos fazer seu login. Entre com sua nova senha."
   },
   "staffLogin": {
     "signingInAs": "Entrando como {role}",
@@ -188,7 +189,9 @@
     "fullName": "Nome Completo",
     "phone": "Telefone",
     "booking": "Agendando…",
-    "confirmBooking": "Confirmar Agendamento"
+    "confirmBooking": "Confirmar Agendamento",
+    "detailsFromAccount": "Estes são os dados da sua conta.",
+    "editInMyAccount": "Altere-os em Minha Conta"
   },
   "starRating": {
     "noReviews": "Sem avaliações",
@@ -249,7 +252,8 @@
   "appointmentCard": {
     "withWorker": "com {worker}",
     "cancelling": "Cancelando…",
-    "cancelAppointment": "Cancelar agendamento"
+    "cancelAppointment": "Cancelar agendamento",
+    "dateAtTime": "{date} às {time}"
   },
   "myAccount": {
     "title": "Minha Conta",
@@ -302,6 +306,23 @@
     "appointmentCancelled": "Agendamento cancelado",
     "submitReview": "Enviar avaliação",
     "changingPassword": "Alterando…",
-    "updatePassword": "Atualizar senha"
+    "updatePassword": "Atualizar senha",
+    "waitlistEntry": "{service} com {worker}",
+    "waitlistNotified": "Notificado",
+    "leavingWaitlist": "Saindo…",
+    "leaveWaitlist": "Sair da lista de espera",
+    "profileUpdateFailed": "Não foi possível atualizar seu perfil",
+    "cancelFailed": "Não foi possível cancelar o agendamento",
+    "leaveWaitlistFailed": "Não foi possível sair da lista de espera",
+    "completedVisits": "{count} visita concluída | {count} visitas concluídas",
+    "saveChanges": "Salvar alterações"
+  },
+  "dateFilter": {
+    "ariaLabel": "Filtrar agendamentos por período",
+    "all": "Todos",
+    "day": "Hoje",
+    "week": "Esta semana",
+    "month": "Este mês",
+    "year": "Este ano"
   }
 }
