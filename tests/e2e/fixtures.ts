@@ -171,7 +171,7 @@ export class Fixtures {
    * name the test typed. Without this the "create" specs leaked a row on
    * every run, and the tables they later assert against kept growing.
    */
-  trackUiCreated(path: string, value: string, field: 'name' | 'email' = 'name'): void {
+  trackUiCreated(path: string, value: string, field: 'name' | 'email' | 'customerName' = 'name'): void {
     this.cleanup.unshift(async () => {
       const res = await this.request.get(`${API_URL}${path}/all`, { headers: this.headers })
         .catch(() => null)
