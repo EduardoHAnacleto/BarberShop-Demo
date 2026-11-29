@@ -6,6 +6,7 @@ using BarberShop.Domain.Enums;
 using BarberShop.Domain.Models;
 using BarberShop.Infrastructure.Data;
 using BarberShop.Infrastructure.Data.InMemory;
+using BarberShop.Infrastructure.UnitOfWork;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -232,6 +233,82 @@ public class InMemoryIntegrityInterceptorTests
         (await db.Appointments.SingleAsync(a => a.Id == cancelled)).Status = Status.Scheduled;
 
         await db.Invoking(c => c.SaveChangesAsync()).Should().ThrowAsync<DbUpdateException>();
+    }
+}
+
+// The in-process stand-in for sp_getapplock that Portfolio mode puts in front
+// of UnitOfWork.RunLockedAsync (which takes no lock on the InMemory provider).
+public class DemoCalendarLocksTests
+{
+    [Fact]
+    public async Task A_second_holder_of_the_same_key_waits_for_the_first()
+    {
+        var locks = new DemoCalendarLocks();
+        var first = await locks.AcquireAsync(["worker:1"], CancellationToken.None);
+
+        var second = locks.AcquireAsync(["worker:1"], CancellationToken.None);
+        await Task.Delay(100);
+        second.IsCompleted.Should().BeFalse();
+
+        await first.DisposeAsync();
+        await (await second.WaitAsync(TimeSpan.FromSeconds(5))).DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Different_keys_do_not_wait_for_each_other()
+    {
+        var locks = new DemoCalendarLocks();
+        await using var first = await locks.AcquireAsync(["worker:1"], CancellationToken.None);
+
+        var second = locks.AcquireAsync(["worker:2"], CancellationToken.None);
+
+        second.IsCompleted.Should().BeTrue();
+        await (await second).DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Giving_up_on_a_lock_is_a_conflict_and_releases_the_keys_already_taken()
+    {
+        var locks = new DemoCalendarLocks(TimeSpan.FromMilliseconds(50));
+        await using var held = await locks.AcquireAsync(["worker:2"], CancellationToken.None);
+
+        // worker:1 is taken first (ordinal order), then worker:2 times out.
+        var act = () => locks.AcquireAsync(["worker:2", "worker:1"], CancellationToken.None);
+
+        (await act.Should().ThrowAsync<ConcurrencyConflictException>())
+            .Which.LockNotAcquired.Should().BeTrue();
+        var again = locks.AcquireAsync(["worker:1"], CancellationToken.None);
+        again.IsCompleted.Should().BeTrue("the failed attempt must release worker:1");
+        await (await again).DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Operations_on_one_calendar_run_one_after_the_other_through_the_unit_of_work()
+    {
+        var locks = new DemoCalendarLocks();
+        var database = Guid.NewGuid().ToString("N");
+        var inside = 0;
+        var overlapped = false;
+
+        async Task<int> RunAsync()
+        {
+            await using var context = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
+                .UseInMemoryDatabase(database)
+                .Options);
+            using var unitOfWork = new DemoLockingUnitOfWork(new UnitOfWork(context), locks);
+            return await unitOfWork.RunLockedAsync(["worker:1"], async () =>
+            {
+                if (Interlocked.Increment(ref inside) > 1)
+                    overlapped = true;
+                await Task.Delay(50);
+                Interlocked.Decrement(ref inside);
+                return 0;
+            });
+        }
+
+        await Task.WhenAll(RunAsync(), RunAsync(), RunAsync());
+
+        overlapped.Should().BeFalse();
     }
 }
 

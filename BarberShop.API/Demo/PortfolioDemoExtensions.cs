@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using BarberShop.Application.Interfaces;
 using BarberShop.Application.Services;
 using BarberShop.Infrastructure.Data;
+using BarberShop.Infrastructure.UnitOfWork;
 using Swashbuckle.AspNetCore.SwaggerGen;
 
 namespace BarberShop.API.Demo;
@@ -75,6 +76,14 @@ public static class PortfolioDemoExtensions
         services.AddScoped<IUsersService>(sp => new DemoUsersServiceGuard(
             sp.GetRequiredService<UsersService>(),
             sp.GetRequiredService<IUnitOfWork>()));
+
+        // UnitOfWork.RunLockedAsync skips its lock on the InMemory provider;
+        // a public demo needs it (see DemoLockingUnitOfWork).
+        services.AddSingleton(_ => new DemoCalendarLocks());
+        services.AddScoped<UnitOfWork>();
+        services.AddScoped<IUnitOfWork>(sp => new DemoLockingUnitOfWork(
+            sp.GetRequiredService<UnitOfWork>(),
+            sp.GetRequiredService<DemoCalendarLocks>()));
 
         services.PostConfigure<SwaggerGenOptions>(options =>
         {
