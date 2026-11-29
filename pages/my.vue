@@ -5,7 +5,7 @@
 import type { Customer, Appointment, Review, LoyaltyStatus, WaitlistEntry } from '~/types'
 import { AppointmentStatus } from '~/types'
 import { isInDateRange, byScheduledTime } from '~/utils/appointmentFilters'
-import { toLocalIsoDate } from '~/utils/localDate'
+import { shopDate, zonedNowWallClock } from '~/utils/localDate'
 import type { DateFilter } from '~/utils/appointmentFilters'
 import { MIN_PASSWORD_LENGTH } from '~/utils/validation'
 
@@ -21,6 +21,16 @@ const { t } = useI18n()
 // because several computeds below depend on it.
 const now = useNow({ interval: 60_000 })
 const { userId, logout } = useAuth()
+
+// "Now" as read on the shop's clock, "YYYY-MM-DDTHH:mm:ss". scheduledFor is
+// the shop's naive wall-clock in that same format, so the two compare
+// correctly as plain strings. `new Date(scheduledFor)` read it in the
+// browser's zone instead: for a customer away from the shop's zone (a client
+// travelling, a phone set to another zone) bookings switched between Upcoming
+// and Past hours early or late, and a booking that had not happened yet could
+// lose its Cancel and Reschedule buttons.
+const shopTimeZone = useRuntimeConfig().public.shopTimeZone as string
+const shopNow = computed(() => zonedNowWallClock(shopTimeZone, now.value))
 
 // ── Change password ─────────────────────────────────────────────────────────
 
@@ -103,13 +113,15 @@ const rescheduleTime = ref('')
 const rescheduleLoading = ref(false)
 const rescheduleSaving = ref(false)
 
-// Earliest selectable day (today) for the date input.
-// Computed, and derived from the local calendar rather than from
-// toISOString(): the UTC slice returned tomorrow's date for anyone east of the
-// prime meridian late in the evening, so "today" silently dropped out of the
-// picker before midnight. Being a computed also keeps it correct in a PWA left
-// open overnight, where the old const froze on the day the page was opened.
-const todayIso = computed(() => toLocalIsoDate(now.value))
+// Earliest selectable day (the shop's today) for the date input.
+// The shop's calendar, not the browser's and not toISOString(): the dates in
+// the picker are shop dates (they are sent to the API as shop wall-clock), so
+// a browser in another zone offered yesterday, or hid today, depending on
+// which side of the shop it sits. The UTC slice it replaced was wrong the same
+// way for anyone east of the prime meridian. Being a computed keeps it correct
+// in a PWA left open overnight, where an old const froze on the day the page
+// was opened.
+const todayIso = computed(() => shopDate(shopTimeZone, now.value))
 
 function openReschedule(appt: Appointment): void {
   reschedulingAppt.value = appt
@@ -266,7 +278,7 @@ const activeAppointments = computed(() =>
     .filter(
       (a) =>
         a.status === AppointmentStatus.OnGoing ||
-        (a.status === AppointmentStatus.Scheduled && new Date(a.scheduledFor) > now.value),
+        (a.status === AppointmentStatus.Scheduled && a.scheduledFor > shopNow.value),
     )
     .sort((a, b) => byScheduledTime(a, b, 'asc')),
 )
@@ -279,7 +291,7 @@ const pastAppointments = computed(() =>
         a.status === AppointmentStatus.Completed ||
         a.status === AppointmentStatus.Cancelled ||
         a.status === AppointmentStatus.Deleted ||
-        (a.status === AppointmentStatus.Scheduled && new Date(a.scheduledFor) <= now.value),
+        (a.status === AppointmentStatus.Scheduled && a.scheduledFor <= shopNow.value),
     )
     .sort((a, b) => byScheduledTime(a, b, 'desc')),
 )
