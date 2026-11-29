@@ -228,6 +228,15 @@ describe('appointments store — delayMany()', () => {
 
     expect(mockApiDelay).toHaveBeenCalledWith([3], '01:30:00')
   })
+
+  it('says so when the selected rows are gone, instead of doing nothing', async () => {
+    const store = useAppointmentsStore()
+    const ok = await store.delayMany([], 30)
+
+    expect(ok).toBe(false)
+    expect(mockApiDelay).not.toHaveBeenCalled()
+    expect(mockToastError).toHaveBeenCalledWith(expect.stringContaining('no longer in the list'))
+  })
 })
 
 describe('appointments store — cancelMany()', () => {
@@ -238,6 +247,15 @@ describe('appointments store — cancelMany()', () => {
     await store.cancelMany([1, 2])
 
     expect(mockApiCancel).toHaveBeenCalledWith([1, 2])
+  })
+
+  it('does not send an empty batch, and says why', async () => {
+    const store = useAppointmentsStore()
+    const ok = await store.cancelMany([])
+
+    expect(ok).toBe(false)
+    expect(mockApiCancel).not.toHaveBeenCalled()
+    expect(mockToastError).toHaveBeenCalledWith(expect.stringContaining('no longer in the list'))
   })
 })
 

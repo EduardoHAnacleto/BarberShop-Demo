@@ -24,6 +24,13 @@ export const useAppointmentsStore = defineStore('appointments', () => {
 
   // ── Fetch actions ──────────────────────────────────────────────────────────
 
+  // For a batch action whose rows are gone by the time it is confirmed:
+  // another admin cancelled or deleted them, and the hub's push took them off
+  // the list. The selection the page passes is then empty. delayMany used to
+  // return false without a word, so Confirm did nothing and the dialog stayed
+  // open; cancelMany sent an empty list for the API to refuse.
+  const SELECTION_GONE = 'The selected appointments are no longer in the list. Select them again.'
+
   // Each fetchAll takes a ticket; only the newest one may write. This list is
   // refetched on every push from the appointments hub, the busiest one, so two
   // fetches overlap often, and the slower, older response used to land last
@@ -100,7 +107,10 @@ export const useAppointmentsStore = defineStore('appointments', () => {
       toast.error('Delay must be a whole number of minutes between 1 and 1439.')
       return false
     }
-    if (idList.length === 0) return false
+    if (idList.length === 0) {
+      toast.error(SELECTION_GONE)
+      return false
+    }
 
     const hours = String(Math.floor(minutes / 60)).padStart(2, '0')
     const mins = String(minutes % 60).padStart(2, '0')
@@ -117,6 +127,10 @@ export const useAppointmentsStore = defineStore('appointments', () => {
 
   // Cancels a batch of appointments in one API call.
   async function cancelMany(idList: number[]): Promise<boolean> {
+    if (idList.length === 0) {
+      toast.error(SELECTION_GONE)
+      return false
+    }
     try {
       await api.appointments.cancel(idList)
       toast.success(`Cancelled ${idList.length} appointment(s)`)
