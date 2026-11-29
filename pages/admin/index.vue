@@ -3,7 +3,7 @@
 // See sprint plan S4.2 for the full spec.
 import dayjs from 'dayjs'
 import type { ReportsSummary } from '~/types'
-import { zonedNowWallClock } from '~/utils/localDate'
+import { shopDate, zonedNowWallClock } from '~/utils/localDate'
 
 const { api } = useApi()
 const shopTimeZone = useRuntimeConfig().public.shopTimeZone as string
@@ -26,9 +26,26 @@ const workersStore = useWorkersStore()
 const customersStore = useCustomersStore()
 const scheduleStore = useScheduleStore()
 
-const { items: appointments, loading: apptLoading, scheduled, ongoing, todayItems } = storeToRefs(appointmentsStore)
+const { items: appointments, loading: apptLoading, scheduled, ongoing } = storeToRefs(appointmentsStore)
 const { items: workers, loading: workersLoading } = storeToRefs(workersStore)
 const { items: customers, loading: customersLoading } = storeToRefs(customersStore)
+
+// Today's appointments: the shop's today, on a clock that ticks.
+//
+// This used to be a store getter comparing with dayjs(), the date on the
+// browser's clock. scheduledFor is the shop's wall-clock, so an admin in
+// another time zone saw another day's bookings, with no error anywhere. From
+// Brazil the shop in Auckland is 16 hours ahead, so for most of the day the
+// card counted yesterday's appointments. The getter also never re-read the
+// clock: a dashboard left open overnight kept showing yesterday until the
+// data happened to change. It lives here because the clock needs an interval,
+// and an interval belongs to a component, which stops it on unmount. A global
+// store would keep it running, on the server too.
+const now = useNow({ interval: 60_000 })
+const today = computed(() => shopDate(shopTimeZone, now.value))
+const todayItems = computed(() =>
+  appointments.value.filter((a) => a.scheduledFor.slice(0, 10) === today.value),
+)
 
 // ── Analytics (revenue + top performers) ────────────────────────────────────
 

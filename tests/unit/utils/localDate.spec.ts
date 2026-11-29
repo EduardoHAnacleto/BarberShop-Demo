@@ -11,6 +11,7 @@ import {
   zonedWallClockToUtc,
   zonedNowWallClock,
   zonedDayOfWeek,
+  shopDate,
 } from '~/utils/localDate'
 
 describe('parseLocalDate()', () => {
@@ -95,5 +96,24 @@ describe('zonedNowWallClock() / zonedDayOfWeek()', () => {
     const instant = new Date('2026-07-15T23:00:00Z') // Wed 15th UTC
     expect(zonedDayOfWeek('Pacific/Auckland', instant)).toBe(4) // Thursday
     expect(zonedDayOfWeek('America/Sao_Paulo', instant)).toBe(3) // Wednesday
+  })
+})
+
+describe('shopDate()', () => {
+  it("is the shop's calendar date, whatever the clock of whoever is looking says", () => {
+    // 2026-11-28T20:00Z: already Sunday the 29th, 09:00, in Auckland
+    // (NZDT, UTC+13); still Saturday the 28th in UTC and in Sao Paulo. The
+    // admin dashboard's "Today" used the browser's date, so from Brazil it
+    // counted the 28th's bookings while the shop was open on the 29th.
+    const instant = new Date('2026-11-28T20:00:00Z')
+    expect(shopDate('Pacific/Auckland', instant)).toBe('2026-11-29')
+    expect(shopDate('America/Sao_Paulo', instant)).toBe('2026-11-28')
+    expect(shopDate('UTC', instant)).toBe('2026-11-28')
+  })
+
+  it("turns over at the shop's midnight, not UTC's", () => {
+    // 10:59Z and 11:00Z on the 28th straddle midnight in Auckland (UTC+13).
+    expect(shopDate('Pacific/Auckland', new Date('2026-11-28T10:59:59Z'))).toBe('2026-11-28')
+    expect(shopDate('Pacific/Auckland', new Date('2026-11-28T11:00:00Z'))).toBe('2026-11-29')
   })
 })

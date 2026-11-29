@@ -1,7 +1,6 @@
 // Pinia store for appointments. Manages the full lifecycle of appointment
 // records: fetching, filtering, CRUD actions, and batch operations.
 // See sprint plan S2.1 for the full spec.
-import dayjs from 'dayjs'
 import type { Appointment, AppointmentRequest } from '~/types'
 import { AppointmentStatus } from '~/types'
 
@@ -134,12 +133,6 @@ export const useAppointmentsStore = defineStore('appointments', () => {
     items.value.filter((a) => a.status === AppointmentStatus.Completed),
   )
 
-  // Appointments scheduled for today (UTC date comparison).
-  const todayItems = computed(() => {
-    const today = dayjs().format('YYYY-MM-DD')
-    return items.value.filter((a) => dayjs(a.scheduledFor).format('YYYY-MM-DD') === today)
-  })
-
   // ── Real-time subscription ─────────────────────────────────────────────────
 
   // Subscribes to the appointments SignalR hub. Returns an unsubscribe function
@@ -161,7 +154,6 @@ export const useAppointmentsStore = defineStore('appointments', () => {
     scheduled,
     ongoing,
     completed,
-    todayItems,
     subscribeRealtime,
   }
 })

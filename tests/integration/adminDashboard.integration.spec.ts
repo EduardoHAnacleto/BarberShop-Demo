@@ -13,8 +13,11 @@ import { setupServer } from 'msw/node'
 import { http, HttpResponse } from 'msw'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
 
+// The shop's zone is Kiritimati (UTC+14), the earliest on Earth, on purpose:
+// see the "Today" case below for why it has to differ from every zone a test
+// runner is likely to be in.
 mockNuxtImport('useRuntimeConfig', () => () => ({
-  public: { apiBase: 'http://localhost:8080' },
+  public: { apiBase: 'http://localhost:8080', shopTimeZone: 'Pacific/Kiritimati' },
 }))
 
 mockNuxtImport('definePageMeta', () => vi.fn())
@@ -87,7 +90,16 @@ afterAll(() => server.close())
 async function mountDashboard() {
   setActivePinia(createPinia())
   const { default: Page } = await import('~/pages/admin/index.vue')
-  const wrapper = mount(Page, { global: { plugins: [createPinia()] } })
+  const wrapper = mount(Page, {
+    global: {
+      plugins: [createPinia()],
+      // The status badge translates its label, and this mount has no i18n
+      // instance. Stubbed: what these cases check is which rows are listed,
+      // not how a status reads. Without it, any case with a booking in the
+      // tables failed to render them at all.
+      stubs: { AppointmentsStatusBadge: true, StatusBadge: true },
+    },
+  })
   await flushPromises()
   return wrapper
 }
@@ -113,6 +125,53 @@ describe('/admin dashboard — revenue live updates', () => {
 
     expect(reportsCallCount).toBe(2)
     expect(wrapper.text()).toContain('$250.00')
+  })
+})
+
+describe("/admin dashboard — Today is the shop's today", () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it("counts the appointments on the shop's date, not the browser's", async () => {
+    // 2026-11-28T10:30Z is 00:30 on Sunday the 29th in the shop (UTC+14), and
+    // still the 28th in UTC, in Sao Paulo (UTC-3) and in Auckland (UTC+13).
+    // So whichever of those this runs in, the browser's date is the 28th and
+    // the shop's is the 29th. The dashboard used to take the browser's: it
+    // would count the 28th's booking here, and miss the 29th's.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-11-28T10:30:00Z'))
+
+    const booking = (id: number, scheduledFor: string, customerName: string) => ({
+      id,
+      workerId: 1,
+      workerName: 'James Carter',
+      customerId: id,
+      customerName,
+      serviceId: 1,
+      serviceName: 'Haircut',
+      scheduledFor,
+      status: 0,
+      extraDetails: '',
+      createdAt: '2026-11-01T10:00:00',
+    })
+    server.use(
+      http.get('http://localhost:8080/api/appointments/all', () => HttpResponse.json([
+        booking(1, '2026-11-29T09:00:00', 'Shop Today'),
+        booking(2, '2026-11-28T15:00:00', 'Browser Today'),
+      ])),
+    )
+
+    const wrapper = await mountDashboard()
+
+    const todayCard = wrapper.findAll('.card')
+      .find((card) => card.find('p').exists() && card.find('p').text() === 'Today')
+    expect(todayCard?.text()).toBe('Today1')
+
+    const todayTable = wrapper.findAll('.card')
+      .find((card) => card.text().includes("Today's appointments"))
+    expect(todayTable?.text()).toContain('Shop Today')
+    expect(todayTable?.text()).not.toContain('Browser Today')
   })
 })
 

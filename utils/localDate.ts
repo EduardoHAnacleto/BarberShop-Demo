@@ -116,6 +116,15 @@ export function zonedNowWallClock(timeZone: string, now: Date = new Date()): str
   return `${get('year')}-${get('month')}-${get('day')}T${hour}:${get('minute')}:${get('second')}`
 }
 
+/**
+ * The calendar date ("YYYY-MM-DD") it is at `now` in `timeZone`: the shop's
+ * "today". Appointment times are naive shop wall-clock, so the date to compare
+ * them with is this one — not the date on the clock of whoever is looking.
+ */
+export function shopDate(timeZone: string, now: Date = new Date()): string {
+  return zonedNowWallClock(timeZone, now).slice(0, 10)
+}
+
 /** Day of week (0 = Sunday) for *now*, as read on the clock in `timeZone`. */
 export function zonedDayOfWeek(timeZone: string, now: Date = new Date()): number {
   const name = new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short' }).format(now)

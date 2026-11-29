@@ -220,19 +220,4 @@ describe('appointments store — computed filters', () => {
     expect(store.scheduled).toHaveLength(1)
     expect(store.scheduled[0]!.id).toBe(1)
   })
-
-  it('todayItems returns only appointments scheduled for today', async () => {
-    const todayIso = new Date().toISOString()
-    const futureIso = new Date(Date.now() + 86_400_000 * 2).toISOString()
-    mockApiAll.mockResolvedValueOnce([
-      makeAppointment({ id: 1, scheduledFor: todayIso }),
-      makeAppointment({ id: 2, scheduledFor: futureIso }),
-    ])
-
-    const store = useAppointmentsStore()
-    await store.fetchAll()
-
-    expect(store.todayItems).toHaveLength(1)
-    expect(store.todayItems[0]!.id).toBe(1)
-  })
 })
