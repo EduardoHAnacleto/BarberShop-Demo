@@ -61,6 +61,9 @@ FROM node:22-alpine AS demo-build
 WORKDIR /app
 
 COPY package*.json ./
+# Same npm pin as the build stage above, for the same reason: npm 10.x
+# rejects the lock file over an optional peer (commander@13).
+RUN npm i -g npm@11.13.0
 # Reproducible install from the lock file; the cache mount keeps rebuilds
 # fast and less exposed to registry hiccups.
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund

@@ -29,9 +29,16 @@ serves the SPA for deep links such as `/admin/workers`.
 | Setting | Value |
 |---|---|
 | Root directory | `frontend` |
-| Build command | `npm run generate:demo` |
+| Build command | `npx -y npm@11.13.0 ci && npm run generate:demo` |
 | Output directory | `.output/public` (inside `frontend`) |
-| Node version | 22 |
+| Node version | 22 (`NODE_VERSION=22`) |
+| `SKIP_DEPENDENCY_INSTALL` | `1` |
+
+The lock file needs npm 11 (npm 10 aborts `npm ci` with "Missing:
+commander@13.1.0 from lock file" over an optional peer; the CI workflow and
+the Dockerfile pin npm 11 for the same reason). Cloudflare's build image ships
+npm 10 and has no setting for its version, so its automatic install is turned
+off and the build command installs with npm 11 instead.
 
 | Environment variable | Example | Default |
 |---|---|---|
