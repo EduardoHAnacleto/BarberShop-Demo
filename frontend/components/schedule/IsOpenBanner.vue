@@ -5,6 +5,7 @@ import type { BusinessSchedule } from '~/types'
 import { zonedDayOfWeek, zonedNowWallClock } from '~/utils/localDate'
 
 const { api } = useApi()
+const { t } = useI18n()
 const shopTimeZone = useRuntimeConfig().public.shopTimeZone as string
 
 // 'loading' until the first check settles (show skeleton). 'unknown' when the
@@ -77,19 +78,19 @@ onUnmounted(() => {
 
     <!-- Open state: green badge + closing time. -->
     <template v-else-if="status === 'open'">
-      <span class="badge badge-green">Open Now</span>
+      <span class="badge badge-green">{{ t('openStatus.openNow') }}</span>
       <span v-if="scheduleToday?.closeTime" class="text-sm text-secondary">
-        Closes at {{ fmtTime(scheduleToday.closeTime) }}
+        {{ t('openStatus.closesAt', { time: fmtTime(scheduleToday.closeTime) }) }}
       </span>
     </template>
 
     <!-- Closed state: red badge + next opening time. -->
     <template v-else-if="status === 'closed'">
-      <span class="badge badge-red">Closed</span>
+      <span class="badge badge-red">{{ t('openStatus.closed') }}</span>
       <span v-if="scheduleToday?.openTime" class="text-sm text-secondary">
-        Opens at {{ fmtTime(scheduleToday.openTime) }}
+        {{ t('openStatus.opensAt', { time: fmtTime(scheduleToday.openTime) }) }}
       </span>
-      <span v-else class="text-sm text-secondary">Check back later</span>
+      <span v-else class="text-sm text-secondary">{{ t('openStatus.checkBackLater') }}</span>
     </template>
 
     <!-- 'unknown' renders nothing: no badge beats a wrong one. -->

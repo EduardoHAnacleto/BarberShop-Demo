@@ -325,5 +325,12 @@
     "week": "Esta semana",
     "month": "Este mês",
     "year": "Este ano"
+  },
+  "openStatus": {
+    "openNow": "Aberto agora",
+    "closesAt": "Fecha às {time}",
+    "closed": "Fechado",
+    "opensAt": "Abre às {time}",
+    "checkBackLater": "Volte mais tarde"
   }
 }

@@ -3,6 +3,18 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
+import { createI18n } from 'vue-i18n'
+import en from '~/i18n/locales/en.json'
+import ptBR from '~/i18n/locales/pt-BR.json'
+
+// The banner's texts come from the locale files, as on the site.
+function withLocale(locale: 'en' | 'pt-BR' = 'en') {
+  return {
+    global: {
+      plugins: [createI18n({ legacy: false, locale, messages: { en, 'pt-BR': ptBR } })],
+    },
+  }
+}
 
 // ── Mocks ─────────────────────────────────────────────────────────────────────
 
@@ -36,11 +48,26 @@ describe('IsOpenBanner', () => {
     })
 
     const { default: IsOpenBanner } = await import('~/components/schedule/IsOpenBanner.vue')
-    const wrapper = mount(IsOpenBanner)
+    const wrapper = mount(IsOpenBanner, withLocale())
     await flushPromises()
 
     expect(wrapper.text()).toContain('Open')
     expect(wrapper.text()).not.toContain('Closed')
+  })
+
+  it('speaks Portuguese on the Portuguese site', async () => {
+    // These texts were hard-coded in English, so /pt-BR read "Open Now Closes
+    // at 18:00" under a Portuguese headline.
+    mockIsOpen.mockResolvedValue({ isOpen: true })
+    mockGetByDay.mockResolvedValue({ isOpen: true, openTime: '09:00:00', closeTime: '18:00:00' })
+
+    const { default: IsOpenBanner } = await import('~/components/schedule/IsOpenBanner.vue')
+    const wrapper = mount(IsOpenBanner, withLocale('pt-BR'))
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Aberto agora')
+    expect(wrapper.text()).toContain('Fecha às 18:00')
+    expect(wrapper.text()).not.toContain('Open Now')
   })
 
   it('shows "Closed" badge when the shop is closed', async () => {
@@ -52,7 +79,7 @@ describe('IsOpenBanner', () => {
     })
 
     const { default: IsOpenBanner } = await import('~/components/schedule/IsOpenBanner.vue')
-    const wrapper = mount(IsOpenBanner)
+    const wrapper = mount(IsOpenBanner, withLocale())
     await flushPromises()
 
     expect(wrapper.text()).toContain('Closed')
@@ -64,7 +91,7 @@ describe('IsOpenBanner', () => {
     mockIsOpen.mockReturnValue(new Promise(() => {}))
 
     const { default: IsOpenBanner } = await import('~/components/schedule/IsOpenBanner.vue')
-    const wrapper = mount(IsOpenBanner)
+    const wrapper = mount(IsOpenBanner, withLocale())
 
     // Before flushPromises: the status is still 'loading' → skeleton renders.
     expect(wrapper.find('.skeleton').exists()).toBe(true)
@@ -76,7 +103,7 @@ describe('IsOpenBanner', () => {
     mockIsOpen.mockRejectedValue(new Error('API down'))
 
     const { default: IsOpenBanner } = await import('~/components/schedule/IsOpenBanner.vue')
-    const wrapper = mount(IsOpenBanner)
+    const wrapper = mount(IsOpenBanner, withLocale())
     await flushPromises()
 
     expect(wrapper.find('.skeleton').exists()).toBe(false)
@@ -93,7 +120,7 @@ describe('IsOpenBanner', () => {
         .mockResolvedValueOnce({ isOpen: false })
 
       const { default: IsOpenBanner } = await import('~/components/schedule/IsOpenBanner.vue')
-      const wrapper = mount(IsOpenBanner)
+      const wrapper = mount(IsOpenBanner, withLocale())
       await flushPromises()
       expect(wrapper.text()).toContain('Open Now')
 
@@ -117,7 +144,7 @@ describe('IsOpenBanner', () => {
     mockGetByDay.mockRejectedValue(new Error('API down'))
 
     const { default: IsOpenBanner } = await import('~/components/schedule/IsOpenBanner.vue')
-    const wrapper = mount(IsOpenBanner)
+    const wrapper = mount(IsOpenBanner, withLocale())
     await flushPromises()
 
     expect(wrapper.text()).toContain('Open Now')
@@ -127,7 +154,7 @@ describe('IsOpenBanner', () => {
   it('clears the interval on unmount', async () => {
     const clearSpy = vi.spyOn(globalThis, 'clearInterval')
     const { default: IsOpenBanner } = await import('~/components/schedule/IsOpenBanner.vue')
-    const wrapper = mount(IsOpenBanner)
+    const wrapper = mount(IsOpenBanner, withLocale())
     await flushPromises()
 
     wrapper.unmount()
