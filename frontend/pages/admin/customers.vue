@@ -11,7 +11,7 @@ definePageMeta({ layout: 'admin', middleware: 'admin' })
 // ── Stores ─────────────────────────────────────────────────────────────────
 
 const customersStore = useCustomersStore()
-const { items, loading } = storeToRefs(customersStore)
+const { items, loading, error } = storeToRefs(customersStore)
 
 // ── Filter ─────────────────────────────────────────────────────────────────
 
@@ -38,116 +38,96 @@ function exportCsv(): void {
   downloadCsv(`customers-${dayjs().format('YYYY-MM-DD')}.csv`, csv)
 }
 
-// ── Sort state ─────────────────────────────────────────────────────────────
-
+// ── Sort + pagination ──────────────────────────────────────────────────────
+//
+// Ordering state, the page reset and "Load more" all come from the shared
+// composable; only the comparators are specific to this table.
 type CustomerSortKey = 'name' | 'dob'
 
-const sortKey = ref<CustomerSortKey>('name')
-const sortDir = ref<'asc' | 'desc'>('asc')
-
-function toggleSort(key: CustomerSortKey): void {
-  if (sortKey.value === key) sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc'
-  else { sortKey.value = key; sortDir.value = 'asc' }
-}
-
-const sorted = computed(() => {
-  const d = sortDir.value === 'asc' ? 1 : -1
-  return [...filtered.value].sort((a, b) => {
-    switch (sortKey.value) {
-      case 'name': return d * a.name.localeCompare(b.name)
-      case 'dob': {
-        // Null dates always go last regardless of direction.
+const { sortKey, sortDir, toggleSort, sorted, paginated, loadMore } =
+  useSortableList<Customer, CustomerSortKey>(filtered, {
+    resetOn: [searchQuery],
+    defaultKey: 'name',
+    pageSize: 20,
+    comparators: {
+      name: (a, b, d) => d * a.name.localeCompare(b.name),
+      // Null dates always go last, whichever way the column is sorted — which
+      // is why the direction is applied inside the comparator rather than to
+      // its result.
+      dob: (a, b, d) => {
         if (!a.dateOfBirth && !b.dateOfBirth) return 0
         if (!a.dateOfBirth) return 1
         if (!b.dateOfBirth) return -1
         return d * (new Date(a.dateOfBirth).getTime() - new Date(b.dateOfBirth).getTime())
-      }
-      default: return 0
-    }
+      },
+    },
   })
-})
-
-// ── Pagination ─────────────────────────────────────────────────────────────
-
-const pageSize = ref(20)
-
-// Reset to first page whenever filter or sort changes.
-watch([searchQuery, sortKey, sortDir], () => { pageSize.value = 20 })
-
-const paginated = computed(() => sorted.value.slice(0, pageSize.value))
-
-function loadMore(): void { pageSize.value += 20 }
 
 // ── Create / Edit modal ────────────────────────────────────────────────────
 
-const showModal = ref(false)
-const editing = ref<Customer | null>(null)
+interface CustomerForm {
+  name: string
+  email: string
+  phoneNumber: string
+  dateOfBirth: string
+}
 
-const form = reactive({
+const blankCustomer = (): CustomerForm => ({
   name: '',
   email: '',
   phoneNumber: '',
   dateOfBirth: '',
 })
 
-const saving = ref(false)
-
-// Client-side validation: name required.
-const formValid = computed(() => form.name.trim().length > 0)
-
-function openCreate(): void {
-  editing.value = null
-  Object.assign(form, { name: '', email: '', phoneNumber: '', dateOfBirth: '' })
-  showModal.value = true
-}
-
-function openEdit(c: Customer): void {
-  editing.value = c
-  Object.assign(form, {
+const {
+  isOpen: showModal,
+  editing,
+  form,
+  saving,
+  openCreate,
+  openEdit,
+  submit,
+} = useCrudModal<Customer, CustomerForm>({
+  blank: blankCustomer,
+  toForm: (c) => ({
     name: c.name,
     email: c.email,
     phoneNumber: c.phoneNumber,
     dateOfBirth: c.dateOfBirth?.slice(0, 10) ?? '',
-  })
-  showModal.value = true
-}
+  }),
+  persist: (row, draft) => {
+    // An empty field is sent as null, never as "". An empty string breaks
+    // the .NET DateTime deserializer with a 400. Omitting the field is not
+    // right either: the API now reads an omitted date of birth as "leave it
+    // as it is", so clearing the field would silently keep the old date.
+    const { dateOfBirth, ...rest } = draft
+    const body: Partial<Customer> = { ...rest, dateOfBirth: dateOfBirth || null }
+    return row ? customersStore.update(row.id, body) : customersStore.create(body)
+  },
+  onSaved: () => customersStore.fetchAll(),
+})
 
+// Client-side validation: name required.
+const formValid = computed(() => form.name.trim().length > 0)
+
+// Guard lives here, not on the button: the form can still submit with Enter.
 async function saveCustomer(): Promise<void> {
   if (!formValid.value) return
-  saving.value = true
-  // Empty-string dates break the .NET DateTime deserializer with a 400, so
-  // omit dateOfBirth entirely when the user did not fill it.
-  const { dateOfBirth, ...rest } = form
-  const body: Partial<Customer> = dateOfBirth ? { ...rest, dateOfBirth } : rest
-  const ok = editing.value
-    ? await customersStore.update(editing.value.id, body)
-    : await customersStore.create(body)
-  saving.value = false
-  if (ok) {
-    showModal.value = false
-    await customersStore.fetchAll()
-  }
+  await submit()
 }
 
 // ── Delete confirmation ─────────────────────────────────────────────────────
 
-const showDeleteDialog = ref(false)
-const deleteTarget = ref<Customer | null>(null)
-
-function promptDelete(c: Customer): void {
-  deleteTarget.value = c
-  showDeleteDialog.value = true
-}
-
-async function confirmDelete(): Promise<void> {
-  if (!deleteTarget.value) return
-  const ok = await customersStore.remove(deleteTarget.value.id)
-  if (ok) {
-    showDeleteDialog.value = false
-    deleteTarget.value = null
-    await customersStore.fetchAll()
-  }
-}
+const {
+  isOpen: showDeleteDialog,
+  target: deleteTarget,
+  prompt: promptDelete,
+  confirm: confirmDelete,
+} = useDeleteConfirm<Customer>(async (c) => {
+  const ok = await customersStore.remove(c.id)
+  if (ok) await customersStore.fetchAll()
+  return ok
+})
 
 // Formats an ISO date string as "MMM DD, YYYY" — empty string for null/blank.
 function formatDob(iso: string | null | undefined): string {
@@ -157,20 +137,22 @@ function formatDob(iso: string | null | undefined): string {
 
 // ── Lifecycle ───────────────────────────────────────────────────────────────
 
-let unsubscribe: (() => void) | null = null
+useRealtimePage(() => customersStore.subscribeRealtime())
 
-onMounted(async () => {
-  await customersStore.fetchAll()
-  unsubscribe = customersStore.subscribeRealtime()
-})
-
-onUnmounted(() => {
-  unsubscribe?.()
+onMounted(() => {
+  void customersStore.fetchAll()
 })
 </script>
 
 <template>
   <div class="p-6 space-y-6">
+
+    <!--
+      Load failure, surfaced instead of falling through to the empty state.
+      Without this an API outage read as "no records", which the operator has
+      no way to distinguish from a genuinely empty table.
+    -->
+    <UiErrorState :message="error" @retry="customersStore.fetchAll()" />
     <!-- Page header -->
     <div class="flex items-center justify-between">
       <h1 class="font-display text-2xl text-primary">Customers</h1>

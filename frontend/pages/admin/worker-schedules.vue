@@ -12,19 +12,25 @@ definePageMeta({ layout: 'admin', middleware: 'admin' })
 
 // ── Stores ─────────────────────────────────────────────────────────────────
 
+const toast = useToast()
+
 const workersStore = useWorkersStore()
 const scheduleStore = useScheduleStore()
 const workerScheduleStore = useWorkerScheduleStore()
 
 const { items: workers } = storeToRefs(workersStore)
 const { schedules: shopSchedules } = storeToRefs(scheduleStore)
-const { overrides, loading: overridesLoading } = storeToRefs(workerScheduleStore)
+const { overrides, loading: overridesLoading, error: overridesError } = storeToRefs(workerScheduleStore)
 
 // ── Worker selection ─────────────────────────────────────────────────────────
 
 const selectedWorkerId = ref<number | null>(null)
 
 watch(selectedWorkerId, async (id) => {
+  // Unsaved edits belong to the worker they were typed for; carrying them
+  // across a selection change would apply one barber's hours to another.
+  dirtyDays.clear()
+
   if (id) {
     await workerScheduleStore.fetchByWorker(id)
   } else {
@@ -91,17 +97,39 @@ const rows = computed<DayRow[]>(() =>
 const draft = reactive<Record<number, Omit<DayRow, 'day' | 'isCustom'>>>({})
 const rowSaving = reactive<Record<number, boolean>>({})
 
-watchEffect(() => {
-  for (const row of rows.value) {
-    draft[row.day] = {
-      isOpen: row.isOpen,
-      openTime: row.openTime,
-      closeTime: row.closeTime,
-      breakStart: row.breakStart,
-      breakEnd: row.breakEnd,
+// Days the operator has touched since their last save, preserved across
+// refetches — same reasoning as pages/admin/schedule.vue.
+const dirtyDays = reactive(new Set<number>())
+
+function markDirty(day: number): void {
+  dirtyDays.add(day)
+}
+
+watch(
+  rows,
+  (current) => {
+    for (const row of current) {
+      if (dirtyDays.has(row.day)) continue
+      draft[row.day] = {
+        isOpen: row.isOpen,
+        openTime: row.openTime,
+        closeTime: row.closeTime,
+        breakStart: row.breakStart,
+        breakEnd: row.breakEnd,
+      }
     }
-  }
-})
+  },
+  { immediate: true, deep: true },
+)
+
+// Whether a day differs from the effective schedule it was seeded from — used
+// to keep Save inert on untouched rows. Saving an untouched "Shop default" row
+// wrote an override identical to the shop hours, which looks like a no-op but
+// permanently detaches that barber from future changes to the business
+// schedule; the only hint was a small "Custom" chip.
+function isRowDirty(day: number): boolean {
+  return dirtyDays.has(day)
+}
 
 // Strips seconds from the TimeSpan ("HH:MM:SS") returned by the API so the
 // HTML time input can display it as "HH:MM".
@@ -120,8 +148,20 @@ async function saveRow(day: number): Promise<void> {
   const d = draft[day]
   if (!d || !selectedWorkerId.value) return
 
+  // An "open" day with no hours produces an incomplete override: toApiTime
+  // returns undefined and axios strips undefined keys from the payload, so the
+  // API stored a day marked open with no opening or closing time at all.
+  if (d.isOpen && (!d.openTime || !d.closeTime || d.closeTime <= d.openTime)) {
+    toast.error('An open day needs an opening and a closing time, and must close after it opens.')
+    return
+  }
+  if (d.breakStart && d.breakEnd && d.breakEnd <= d.breakStart) {
+    toast.error('The break must end after it starts.')
+    return
+  }
+
   rowSaving[day] = true
-  await workerScheduleStore.upsert(selectedWorkerId.value, day, {
+  const ok = await workerScheduleStore.upsert(selectedWorkerId.value, day, {
     dayOfWeek: day,
     isOpen: d.isOpen,
     openTime: toApiTime(d.openTime),
@@ -129,30 +169,55 @@ async function saveRow(day: number): Promise<void> {
     breakStart: toApiTime(d.breakStart),
     breakEnd: toApiTime(d.breakEnd),
   })
+  if (ok !== false) dirtyDays.delete(day)
   rowSaving[day] = false
 }
 
+// Day awaiting confirmation of a revert (null = dialog closed).
+const revertingDay = ref<number | null>(null)
+
+function promptRevert(day: number): void {
+  revertingDay.value = day
+}
+
+async function confirmRevert(): Promise<void> {
+  const day = revertingDay.value
+  revertingDay.value = null
+  if (day !== null) await revertRow(day)
+}
+
+// Deletes the override, dropping the day back to the shop default.
+// Destructive and irreversible: the previous custom hours are gone, and the
+// table has already replaced them on screen with the shop's — so there is
+// nothing left to read them back from. Every other destructive admin action
+// goes through UiConfirmDialog; this one sat ~8px from Save and did not.
 async function revertRow(day: number): Promise<void> {
   if (!selectedWorkerId.value) return
 
   rowSaving[day] = true
   await workerScheduleStore.removeOverride(selectedWorkerId.value, day)
+  dirtyDays.delete(day)
   rowSaving[day] = false
 }
 
 // ── Lifecycle ───────────────────────────────────────────────────────────────
 
-let unsubscribe: (() => void) | null = null
+useRealtimePage(() => workerScheduleStore.subscribeRealtime())
+// The shop schedule is the fallback for every day without an override, so this
+// page has to react to it changing too. It previously only subscribed to the
+// override hub, leaving the "Shop default" rows stale after another admin
+// edited the business hours — and saving such a row then wrote the *old* hours
+// as a permanent override.
+useRealtimePage(() => scheduleStore.subscribeRealtime())
 
-onMounted(async () => {
-  await Promise.all([
-    workers.value.length === 0 ? workersStore.fetchAll() : Promise.resolve(),
-    shopSchedules.value.length === 0 ? scheduleStore.fetchSchedule() : Promise.resolve(),
+onMounted(() => {
+  // Always refetched rather than only-when-empty: a store populated by an
+  // earlier visit can be arbitrarily out of date by the time this page opens.
+  void Promise.all([
+    workersStore.fetchAll(),
+    scheduleStore.fetchSchedule(),
   ])
-  unsubscribe = workerScheduleStore.subscribeRealtime()
 })
-
-onUnmounted(() => unsubscribe?.())
 </script>
 
 <template>
@@ -175,6 +240,11 @@ onUnmounted(() => unsubscribe?.())
       </select>
     </div>
 
+    <UiErrorState
+      :message="overridesError"
+      @retry="selectedWorkerId && workerScheduleStore.fetchByWorker(selectedWorkerId)"
+    />
+
     <p v-if="!selectedWorkerId" class="text-muted text-sm py-8 text-center">
       Select a worker to view or edit their schedule.
     </p>
@@ -194,7 +264,13 @@ onUnmounted(() => unsubscribe?.())
           </tr>
         </thead>
         <tbody>
-          <template v-if="overridesLoading && rows.length === 0">
+          <!--
+            rows is ALL_DAYS.map(...), so its length is always 7 and the old
+            `rows.length === 0` guard could never be true — this page had no
+            loading indicator at all, which is what made stale rows from the
+            previously selected worker look like fresh data.
+          -->
+          <template v-if="overridesLoading">
             <tr v-for="i in 7" :key="i">
               <td colspan="8"><UiSkeleton height="h-12" /></td>
             </tr>
@@ -216,6 +292,7 @@ onUnmounted(() => unsubscribe?.())
                 type="checkbox"
                 class="accent-gold-500 w-4 h-4"
                 :aria-label="`Toggle ${DAY_LABELS[row.day]} open`"
+                @change="markDirty(row.day)"
               >
             </td>
             <td :class="{ 'opacity-50 pointer-events-none': !draft[row.day]?.isOpen }">
@@ -223,7 +300,8 @@ onUnmounted(() => unsubscribe?.())
                 :value="toInputTime(draft[row.day]?.openTime)"
                 class="input input-sm font-mono"
                 type="time"
-                @input="(e) => draft[row.day]!.openTime = (e.target as HTMLInputElement).value"
+                :aria-label="`${DAY_LABELS[row.day]} opening time`"
+                @input="(e) => { draft[row.day]!.openTime = (e.target as HTMLInputElement).value; markDirty(row.day) }"
               >
             </td>
             <td :class="{ 'opacity-50 pointer-events-none': !draft[row.day]?.isOpen }">
@@ -231,7 +309,8 @@ onUnmounted(() => unsubscribe?.())
                 :value="toInputTime(draft[row.day]?.closeTime)"
                 class="input input-sm font-mono"
                 type="time"
-                @input="(e) => draft[row.day]!.closeTime = (e.target as HTMLInputElement).value"
+                :aria-label="`${DAY_LABELS[row.day]} closing time`"
+                @input="(e) => { draft[row.day]!.closeTime = (e.target as HTMLInputElement).value; markDirty(row.day) }"
               >
             </td>
             <td :class="{ 'opacity-50 pointer-events-none': !draft[row.day]?.isOpen }">
@@ -239,7 +318,8 @@ onUnmounted(() => unsubscribe?.())
                 :value="toInputTime(draft[row.day]?.breakStart)"
                 class="input input-sm font-mono"
                 type="time"
-                @input="(e) => draft[row.day]!.breakStart = (e.target as HTMLInputElement).value"
+                :aria-label="`${DAY_LABELS[row.day]} break start`"
+                @input="(e) => { draft[row.day]!.breakStart = (e.target as HTMLInputElement).value; markDirty(row.day) }"
               >
             </td>
             <td :class="{ 'opacity-50 pointer-events-none': !draft[row.day]?.isOpen }">
@@ -247,13 +327,14 @@ onUnmounted(() => unsubscribe?.())
                 :value="toInputTime(draft[row.day]?.breakEnd)"
                 class="input input-sm font-mono"
                 type="time"
-                @input="(e) => draft[row.day]!.breakEnd = (e.target as HTMLInputElement).value"
+                :aria-label="`${DAY_LABELS[row.day]} break end`"
+                @input="(e) => { draft[row.day]!.breakEnd = (e.target as HTMLInputElement).value; markDirty(row.day) }"
               >
             </td>
             <td class="flex gap-2">
               <button
                 class="btn-primary btn-sm"
-                :disabled="rowSaving[row.day]"
+                :disabled="rowSaving[row.day] || !isRowDirty(row.day)"
                 @click="saveRow(row.day)"
               >
                 {{ rowSaving[row.day] ? '…' : 'Save' }}
@@ -262,7 +343,7 @@ onUnmounted(() => unsubscribe?.())
                 v-if="row.isCustom"
                 class="btn-ghost btn-sm"
                 :disabled="rowSaving[row.day]"
-                @click="revertRow(row.day)"
+                @click="promptRevert(row.day)"
               >
                 Revert
               </button>
@@ -271,5 +352,15 @@ onUnmounted(() => unsubscribe?.())
         </tbody>
       </table>
     </div>
+
+    <UiConfirmDialog
+      :model-value="revertingDay !== null"
+      title="Revert to shop default?"
+      :message="`This deletes ${revertingDay !== null ? DAY_LABELS[revertingDay] : ''}'s custom hours for this worker. They will follow the shop schedule again, and the previous hours cannot be recovered.`"
+      confirm-label="Revert"
+      dangerous
+      @update:model-value="(v: boolean) => { if (!v) revertingDay = null }"
+      @confirm="confirmRevert"
+    />
   </div>
 </template>

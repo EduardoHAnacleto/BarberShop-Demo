@@ -69,3 +69,78 @@ describe('StepConfirm — repeat weekly', () => {
     expect(wrapper.find('#repeat-weeks').exists()).toBe(true)
   })
 })
+
+// ── Contact details of a signed-in client ────────────────────────────────────
+//
+// A signed-in client with a customer record books for that record, by id, so
+// the fields used to accept edits the page then ignored: a corrected email
+// here still sent the confirmation to the old address. Locked, they show the
+// record, cannot be edited, and point to My Account instead.
+
+describe('StepConfirm — contact details locked to the account', () => {
+  const LOCKED = { ...BASE_PROPS, contactLocked: true }
+  const fields = ['#customer-name', '#customer-email', '#customer-phone']
+  // The hint's link is a NuxtLink, which renders nothing outside a router.
+  const withLink = { ...global, stubs: { NuxtLink: { template: '<a><slot /></a>' } } }
+
+  it('shows the account record read-only, with a hint pointing to My Account', async () => {
+    const { default: StepConfirm } = await import('~/components/booking/StepConfirm.vue')
+    const wrapper = mount(StepConfirm, { props: LOCKED, global: withLink })
+
+    for (const id of fields) {
+      expect(wrapper.find(id).attributes('readonly')).toBeDefined()
+      expect(wrapper.find(id).attributes('aria-describedby')).toBe('contact-locked-hint')
+    }
+    expect((wrapper.find('#customer-email').element as HTMLInputElement).value).toBe('emily@example.com')
+    expect(wrapper.find('#contact-locked-hint').text()).toContain('These are the details on your account.')
+    expect(wrapper.find('#contact-locked-hint').text()).toContain('Change them in My Account')
+  })
+
+  it('submits the account record, not something typed over it', async () => {
+    const { default: StepConfirm } = await import('~/components/booking/StepConfirm.vue')
+    const wrapper = mount(StepConfirm, { props: LOCKED, global })
+
+    // readonly stops the keyboard, not a script or an attribute removed in
+    // devtools: the value submitted must still be the record's.
+    await wrapper.find('#customer-email').setValue('typo-fixed@example.com')
+    await wrapper.find('form').trigger('submit.prevent')
+
+    expect(wrapper.emitted('confirm')![0]![0]).toMatchObject({
+      name: 'Emily Johnson', email: 'emily@example.com', phone: '555-0100',
+    })
+  })
+
+  it('shows a profile that arrives after the step has mounted', async () => {
+    const { default: StepConfirm } = await import('~/components/booking/StepConfirm.vue')
+    const wrapper = mount(StepConfirm, {
+      props: { ...LOCKED, prefill: { name: '', email: '', phone: '' } },
+      global,
+    })
+
+    await wrapper.setProps({ prefill: BASE_PROPS.prefill })
+
+    expect((wrapper.find('#customer-name').element as HTMLInputElement).value).toBe('Emily Johnson')
+  })
+
+  it('leaves the fields editable, with no hint, for a visitor without an account', async () => {
+    const { default: StepConfirm } = await import('~/components/booking/StepConfirm.vue')
+    const wrapper = mount(StepConfirm, { props: { ...BASE_PROPS, contactLocked: false }, global })
+
+    for (const id of fields) expect(wrapper.find(id).attributes('readonly')).toBeUndefined()
+    expect(wrapper.find('#contact-locked-hint').exists()).toBe(false)
+
+    await wrapper.find('#customer-email').setValue('new@example.com')
+    await wrapper.find('form').trigger('submit.prevent')
+    expect(wrapper.emitted('confirm')![0]![0]).toMatchObject({ email: 'new@example.com' })
+  })
+
+  it('words the hint in Portuguese in pt-BR', async () => {
+    const { default: ptBR } = await import('~/i18n/locales/pt-BR.json')
+    const pt = createI18n({ legacy: false, locale: 'pt-BR', messages: { en, 'pt-BR': ptBR } })
+    const { default: StepConfirm } = await import('~/components/booking/StepConfirm.vue')
+    const wrapper = mount(StepConfirm, { props: LOCKED, global: { ...withLink, plugins: [pt] } })
+
+    expect(wrapper.find('#contact-locked-hint').text()).toContain('Estes são os dados da sua conta.')
+    expect(wrapper.find('#contact-locked-hint').text()).toContain('Altere-os em Minha Conta')
+  })
+})

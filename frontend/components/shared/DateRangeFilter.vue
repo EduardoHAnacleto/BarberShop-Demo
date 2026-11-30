@@ -9,19 +9,21 @@ const emit = defineEmits<{
   (e: 'update:modelValue', value: DateFilter): void
 }>()
 
-// The five filter options shown in the bar.
-const OPTIONS: { label: string; value: DateFilter }[] = [
-  { label: 'All', value: 'all' },
-  { label: 'Today', value: 'day' },
-  { label: 'This week', value: 'week' },
-  { label: 'This month', value: 'month' },
-  { label: 'This year', value: 'year' },
+// The five filter options shown in the bar. Keys rather than text, translated
+// at render time so they follow a language switch: the bar sits on the client
+// portal, and it stayed in English for a client reading it in Portuguese.
+const OPTIONS: { labelKey: string; value: DateFilter }[] = [
+  { labelKey: 'dateFilter.all', value: 'all' },
+  { labelKey: 'dateFilter.day', value: 'day' },
+  { labelKey: 'dateFilter.week', value: 'week' },
+  { labelKey: 'dateFilter.month', value: 'month' },
+  { labelKey: 'dateFilter.year', value: 'year' },
 ]
 </script>
 
 <template>
   <!-- Wrapping flex row; buttons wrap on small screens. -->
-  <div class="flex flex-wrap gap-2" role="group" aria-label="Filter appointments by period">
+  <div class="flex flex-wrap gap-2" role="group" :aria-label="$t('dateFilter.ariaLabel')">
     <button
       v-for="opt in OPTIONS"
       :key="opt.value"
@@ -35,7 +37,7 @@ const OPTIONS: { label: string; value: DateFilter }[] = [
       :aria-pressed="modelValue === opt.value"
       @click="emit('update:modelValue', opt.value)"
     >
-      {{ opt.label }}
+      {{ $t(opt.labelKey) }}
     </button>
   </div>
 </template>

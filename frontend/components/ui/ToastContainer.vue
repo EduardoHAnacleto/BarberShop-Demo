@@ -41,7 +41,7 @@ const dotStyles: Record<string, string> = {
           <!-- Dismiss button. -->
           <button
             class="ml-2 opacity-60 hover:opacity-100 transition-opacity"
-            aria-label="Dismiss notification"
+            :aria-label="$t('common.dismissNotification')"
             @click="remove(toast.id)"
           >
             <SidebarIcon icon="x" class="w-4 h-4" />

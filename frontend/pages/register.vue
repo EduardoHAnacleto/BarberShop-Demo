@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { MIN_PASSWORD_LENGTH } from '~/utils/validation'
 // Public client registration page.
 // Calls POST /api/auth/register (single endpoint), shows a success screen,
 // then redirects to the landing page after a brief confirmation delay.
@@ -32,14 +33,28 @@ const showPassword = ref(false)
 const registered = ref(false)
 
 // Redirect already-authenticated users straight to their portal.
+// Redirect already-authenticated users straight to their portal.
+// `!registered.value` matters: setToken() below hydrates auth state, which
+// fires this effect in the same tick and navigated away instantly — so the
+// confirmation panel, its checkmark and its "Redirecting..." copy were never
+// on screen for a single frame. All of that markup was dead code.
 watchEffect(() => {
-  if (isLoggedIn.value) navigateTo('/my')
+  if (isLoggedIn.value && !registered.value) navigateTo('/my')
 })
 
 // Validates the form before submission.
 const isValid = computed(
-  () => form.name.trim().length >= 2 && form.email.includes('@') && form.password.length >= 6,
+  () =>
+    form.name.trim().length >= 2
+    && form.email.includes('@')
+    && form.password.length >= MIN_PASSWORD_LENGTH,
 )
+
+// Pending post-registration redirect, cancelled on unmount.
+let redirectTimer: ReturnType<typeof setTimeout> | null = null
+onUnmounted(() => {
+  if (redirectTimer) clearTimeout(redirectTimer)
+})
 
 async function handleRegister(): Promise<void> {
   if (!isValid.value) return
@@ -56,12 +71,26 @@ async function handleRegister(): Promise<void> {
     })
 
     // Hydrate auth state from the returned token so the user is logged in.
-    setToken(res.token)
+    //
+    // The result matters. This used to be ignored, so a token the client could
+    // not use still showed "Account created! Redirecting…", and three seconds
+    // later the redirect to /my met the auth guard with no session and landed
+    // on /login — success announced, then taken back with no explanation. The
+    // account does exist at this point; only signing in failed, so say exactly
+    // that and leave the visitor where the sign-in link is.
+    if (!setToken(res.token)) {
+      toast.error(t('register.signInFailed'))
+      return
+    }
 
     registered.value = true
 
     // Redirect to My Account after 3 s so the user can read the confirmation.
-    setTimeout(() => navigateTo('/my'), 3000)
+    // Tracked so it can be cancelled: an uncancelled timer kept firing after
+    // the user navigated on their own, yanking them out of whatever page they
+    // had reached — most damagingly the booking wizard, whose state is held in
+    // refs and was lost entirely.
+    redirectTimer = setTimeout(() => navigateTo('/my'), 3000)
   } catch (err: unknown) {
     const raw = (err as { response?: { data?: unknown } }).response?.data
     const msg = typeof raw === 'string' ? raw : t('register.failed')
@@ -203,14 +232,14 @@ async function handleRegister(): Promise<void> {
              point for a registered client's personal data. -->
         <p class="text-center text-xs text-muted mt-4">
           {{ $t('legal.agreeRegisterPrefix') }}
-          <NuxtLink :to="localePath('/terms')" class="text-gold-400 hover:underline">{{ $t('legal.terms.title') }}</NuxtLink>
+          <NuxtLink :to="localePath('/terms')" class="text-gold-400 underline">{{ $t('legal.terms.title') }}</NuxtLink>
           {{ $t('legal.agreeAnd') }}
-          <NuxtLink :to="localePath('/privacy')" class="text-gold-400 hover:underline">{{ $t('legal.privacy.title') }}</NuxtLink>.
+          <NuxtLink :to="localePath('/privacy')" class="text-gold-400 underline">{{ $t('legal.privacy.title') }}</NuxtLink>.
         </p>
 
         <p class="text-center text-sm text-muted mt-6">
           {{ $t('register.alreadyHaveAccount') }}
-          <NuxtLink to="/login" class="text-gold-400 hover:underline ml-1">{{ $t('login.signIn') }}</NuxtLink>
+          <NuxtLink to="/login" class="text-gold-400 underline ml-1">{{ $t('login.signIn') }}</NuxtLink>
         </p>
         <p class="text-center text-sm text-muted mt-2">
           <NuxtLink to="/" class="text-secondary hover:text-primary transition-colors">← {{ $t('common.backToHome') }}</NuxtLink>

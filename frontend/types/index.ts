@@ -35,9 +35,21 @@ export enum ClosureType {
 export interface Customer {
   id: number
   name: string
-  dateOfBirth?: string
+  dateOfBirth?: string | null
   email: string
   phoneNumber: string
+}
+
+// What POST /api/customers answers with: the new record, plus proof that this
+// visit created it.
+export interface CreatedCustomer extends Customer {
+  /**
+   * Short-lived proof that the caller created this customer. A booking for a
+   * customer that is not the caller's own linked record must send it back
+   * (see AppointmentRequest.bookingToken). Null when the caller is staff
+   * (Admin/Worker), who book for anyone without one.
+   */
+  bookingToken: string | null
 }
 
 // A service offered by the barbershop (e.g. Haircut, Beard Trim).
@@ -61,8 +73,16 @@ export interface Worker {
   address: string
   position: string
   wagePerHour: number
-  dateOfBirth: string
+  /** Null when it was never given. */
+  dateOfBirth: string | null
+  /**
+   * Write-only. Sent when creating or updating a worker to set which services
+   * they perform; every read of /workers returns it as an empty array and puts
+   * the real selection in `providedServices`. Read from that instead — code
+   * that filtered on this field silently matched nothing.
+   */
   servicesId: number[]
+  /** The worker's services as returned by the API. Authoritative on read. */
   providedServices: Service[]
 }
 
@@ -96,6 +116,13 @@ export interface AppointmentRequest {
   scheduledFor: string
   status: AppointmentStatus
   extraDetails?: string
+  /**
+   * The bookingToken from creating this customer (see CreatedCustomer).
+   * Required when the caller is anonymous, or signed in and booking for a
+   * customer other than their own linked one; the API answers 403 without it.
+   * Staff, and a client booking for their own record, leave it out.
+   */
+  bookingToken?: string
 }
 
 // Payload for booking a weekly-recurring series in one request.
@@ -108,6 +135,8 @@ export interface RecurringAppointmentRequest {
   extraDetails?: string
   /** Total number of occurrences to attempt, including the first (1–12). */
   repeatWeeks: number
+  /** Same rule as AppointmentRequest.bookingToken. */
+  bookingToken?: string
 }
 
 // Outcome of a recurring booking: what was actually created vs. skipped
@@ -139,14 +168,23 @@ export interface UserRequest {
   customerId?: number
   workerId?: number
   email: string
+  /**
+   * The plain-text password, despite the name — this field is sent on the way
+   * *in* and hashed server-side. Named after the column rather than the
+   * payload, which invites a future reader to assume it is already hashed and
+   * skip the strength check, or to log it as if it were harmless.
+   */
   passwordHash: string
   userRole: UserRole
   isActive: boolean
 }
 
 // Opening hours for a single day of the week.
-// All time fields are HH:mm strings (24-hour). Break fields are optional —
-// not every day has a break period.
+// All time fields arrive as "HH:mm:ss" (24-hour), not "HH:mm": the API models
+// them as TimeSpan, which System.Text.Json serialises with seconds. The admin
+// pages convert with toInputTime/toApiTime, so the seconds are real and any new
+// consumer comparing against a bare "HH:mm" literal will silently never match.
+// Break fields are optional — not every day has a break period.
 export interface BusinessSchedule {
   id: number
   /** 0 = Sunday … 6 = Saturday, matching JavaScript's Date.getDay(). */
@@ -290,7 +328,12 @@ export interface WaitlistRequest {
 // ─── Auth ─────────────────────────────────────────────────────────────────────
 
 // Credentials sent to POST /api/auth/login.
-// rememberMe asks the API to issue a long-lived (30-day) JWT.
+// rememberMe selects the session length: 12 hours when false, 30 days when
+// true, on both the token's exp and the cookie's max-age.
+//
+// This comment was previously accurate about the intent and wrong about the
+// behaviour — the API accepted the flag and ignored it, issuing a 365-day
+// token either way. The backend now honours it (see TokenService).
 export interface LoginRequest {
   email: string
   password: string
@@ -308,6 +351,12 @@ export interface GoogleLoginRequest {
 export interface AuthResponse {
   token: string
   email: string
+  /**
+   * Role *name* ("Admin" / "User" / "Client") — a string here, while
+   * User.userRole above is the numeric enum. Not an oversight: the JWT's role
+   * claim is also written as a name, and useAuth compares against that, so the
+   * two must agree. Changing either side alone breaks authorisation silently.
+   */
   userRole: string
 }
 

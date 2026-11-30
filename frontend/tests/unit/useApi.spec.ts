@@ -9,7 +9,22 @@ import { mockNuxtImport } from '@nuxt/test-utils/runtime'
 // ── Mock Nuxt composables ─────────────────────────────────────────────────────
 
 // Controlled cookie store — shared between the mock and assertions.
+//
+// The request interceptor reads document.cookie directly rather than going
+// through useCookie(): useCookie registers a cookieStore listener and a watcher
+// that are only cleaned up inside an active Vue effect scope, and an axios
+// interceptor runs in a microtask, where there is none. Reading it through the
+// composable leaked one listener per HTTP request. So the harness has to keep
+// document.cookie and the useCookie mock in step — the interceptor observes the
+// former, the 401 handler still clears through the latter.
 let mockCookieValue: string | null = null
+
+function setTokenCookie(value: string | null): void {
+  mockCookieValue = value
+  document.cookie = value === null
+    ? 'bs_token=; max-age=0; path=/'
+    : `bs_token=${encodeURIComponent(value)}; path=/`
+}
 
 mockNuxtImport('useCookie', () => {
   return (_name: string) => ({
@@ -17,9 +32,13 @@ mockNuxtImport('useCookie', () => {
       return mockCookieValue
     },
     set value(v: string | null) {
-      mockCookieValue = v
+      setTokenCookie(v)
     },
   })
+})
+
+mockNuxtImport('useRoute', () => {
+  return () => ({ fullPath: '/admin/reviews' })
 })
 
 // vi.hoisted ensures the variable is initialized before mockNuxtImport's hoisted factory runs.
@@ -185,7 +204,7 @@ beforeAll(() => server.listen({ onUnhandledRequest: 'error' }))
 afterEach(() => {
   server.resetHandlers()
   lastAuthHeader = null
-  mockCookieValue = null
+  setTokenCookie(null)
   mockNavigateTo.mockReset()
 })
 afterAll(() => server.close())
@@ -194,13 +213,13 @@ afterAll(() => server.close())
 
 describe('request interceptor', () => {
   it('adds Authorization header when bs_token cookie is present', async () => {
-    mockCookieValue = 'abc'
+    setTokenCookie('abc')
     await api.schedule.getSchedule()
     expect(lastAuthHeader).toBe('Bearer abc')
   })
 
   it('does not add Authorization header when cookie is absent', async () => {
-    mockCookieValue = null
+    setTokenCookie(null)
     await api.schedule.getSchedule()
     expect(lastAuthHeader).toBeNull()
   })
@@ -210,7 +229,7 @@ describe('request interceptor', () => {
 
 describe('response interceptor', () => {
   it('clears the cookie and calls navigateTo("/login") on 401', async () => {
-    mockCookieValue = 'old-token'
+    setTokenCookie('old-token')
     // Override the schedule handler to return 401 for this test.
     server.use(
       http.get('http://localhost:8080/api/working-hours/schedule', () =>
@@ -221,7 +240,67 @@ describe('response interceptor', () => {
     await api.schedule.getSchedule().catch(() => null)
 
     expect(mockCookieValue).toBeNull()
-    expect(mockNavigateTo).toHaveBeenCalledWith('/login')
+    // The path the user was on is preserved, the way middleware/auth.ts does
+    // it. The handler used to hardcode '/login', so an expired session on
+    // /admin/reviews came back to a generic /admin after signing in again.
+    expect(mockNavigateTo).toHaveBeenCalledWith('/login?redirect=%2Fadmin%2Freviews')
+  })
+
+  it('signs the app out too, not only the cookie, on 401', async () => {
+    // Clearing only the cookie left useState('auth') holding the revoked
+    // token. isLoggedIn stayed true, so /login bounced the visitor straight
+    // back, the admin middleware let them in, and every request 401'd again.
+    setTokenCookie('revoked-token')
+    useState('auth').value = { token: 'revoked-token', email: 'a@b.c', role: 'Admin', userId: '1' }
+    server.use(
+      http.get('http://localhost:8080/api/working-hours/schedule', () =>
+        HttpResponse.json(null, { status: 401 }),
+      ),
+    )
+
+    await api.schedule.getSchedule().catch(() => null)
+
+    expect(useState<{ token: string | null }>('auth').value.token).toBeNull()
+  })
+
+  it('leaves a newly issued token alone when a stale request 401s', async () => {
+    // A request in flight when the user signs out — or when a second person
+    // signs in on a shared device — comes back 401 carrying the *old* token.
+    // Clearing unconditionally wiped the session that had just been created,
+    // bouncing the new user straight back to the login screen.
+    setTokenCookie('stale-token')
+
+    server.use(
+      http.get('http://localhost:8080/api/working-hours/schedule', async () => {
+        // While this request is in flight, a new session is established.
+        setTokenCookie('fresh-token')
+        return HttpResponse.json(null, { status: 401 })
+      }),
+    )
+
+    await api.schedule.getSchedule().catch(() => null)
+
+    expect(mockCookieValue).toBe('fresh-token')
+    expect(mockNavigateTo).not.toHaveBeenCalled()
+  })
+
+  it('redirects once when several requests 401 together', async () => {
+    setTokenCookie('old-token')
+    server.use(
+      http.get('http://localhost:8080/api/working-hours/schedule', () =>
+        HttpResponse.json(null, { status: 401 }),
+      ),
+    )
+
+    // The dashboard fires six or more calls in one Promise.all; each failure
+    // used to clear the cookie and fire its own navigateTo.
+    await Promise.all([
+      api.schedule.getSchedule().catch(() => null),
+      api.schedule.getSchedule().catch(() => null),
+      api.schedule.getSchedule().catch(() => null),
+    ])
+
+    expect(mockNavigateTo).toHaveBeenCalledTimes(1)
   })
 
   it('rejects with the original error on 500 without redirecting', async () => {
@@ -258,7 +337,7 @@ describe('generic helpers', () => {
 
 describe('users.me()', () => {
   it('GETs /users/me with the bearer token and returns the own user record', async () => {
-    mockCookieValue = 'jwt'
+    setTokenCookie('jwt')
     const me = await api.users.me()
 
     expect(lastAuthHeader).toBe('Bearer jwt')

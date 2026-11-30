@@ -1,7 +1,34 @@
 // E2E tests for the public booking flow.
 // Precondition: API running at http://localhost:8080 with at least one service
 // and one worker configured (standard seed data).
-import { test, expect } from '@playwright/test'
+import { test, expect } from './fixtures'
+
+/**
+ * Fills the date picker with the first weekday, from tomorrow on, that shows
+ * a free slot, waiting for the slots to actually load.
+ *
+ * These tests used to try tomorrow only, after a fixed 1.5 s sleep, and skip
+ * when nothing showed. On a slow stack or a full day they skipped silently,
+ * and the main flow of the site went unexercised while the suite stayed
+ * green. Two weeks is far more than any real schedule needs, so finding
+ * nothing there fails the test instead of skipping it.
+ */
+async function pickFirstOpenDay(page: import('@playwright/test').Page): Promise<void> {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const day = new Date()
+  let found = false
+  for (let tried = 0; tried < 14 && !found; tried++) {
+    day.setDate(day.getDate() + 1)
+    if (day.getDay() === 0 || day.getDay() === 6) continue
+    // The local calendar date. toISOString() would give the UTC one, a day
+    // off for part of every day in zones ahead of UTC.
+    await page.fill('#booking-date', `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`)
+    found = await page.locator('button.font-mono').first()
+      .waitFor({ state: 'visible', timeout: 5_000 })
+      .then(() => true, () => false)
+  }
+  expect(found, 'no weekday with a free slot in the next two weeks').toBe(true)
+}
 
 // ── Full booking flow ─────────────────────────────────────────────────────────
 
@@ -24,28 +51,7 @@ test.describe('booking flow — complete journey', () => {
     const firstWorker = page.locator('button.card').first()
     await firstWorker.click()
 
-    // Pick tomorrow's date in ISO format.
-    const tomorrow = new Date()
-    tomorrow.setDate(tomorrow.getDate() + 1)
-    // Advance past weekends to find a likely open weekday.
-    while (tomorrow.getDay() === 0 || tomorrow.getDay() === 6) {
-      tomorrow.setDate(tomorrow.getDate() + 1)
-    }
-    const isoDate = tomorrow.toISOString().slice(0, 10)
-    await page.fill('#booking-date', isoDate)
-
-    // Wait for time slots to appear (requires schedule fetch).
-    await page.waitForTimeout(1_500)
-
-    // If the day is open, select the first time slot; otherwise skip to confirm
-    // by picking the next weekday until we find an open one.
-    const closedMsg = page.getByText(/closed on this day/i)
-    const hasSlots = await page.locator('button.font-mono').count()
-
-    if ((await closedMsg.isVisible()) || hasSlots === 0) {
-      test.skip(true, 'No open slots available for the next weekday in test environment')
-      return
-    }
+    await pickFirstOpenDay(page)
 
     // Click the first available time slot.
     await page.locator('button.font-mono').first().click()
@@ -103,21 +109,20 @@ test.describe('booking — closed day handling', () => {
     const nextSunday = new Date()
     const daysUntilSunday = (7 - nextSunday.getDay()) % 7 || 7
     nextSunday.setDate(nextSunday.getDate() + daysUntilSunday)
-    const isoDate = nextSunday.toISOString().slice(0, 10)
-    await page.fill('#booking-date', isoDate)
+    // The local calendar date; toISOString() would give the UTC one.
+    const pad = (n: number) => String(n).padStart(2, '0')
+    await page.fill('#booking-date', `${nextSunday.getFullYear()}-${pad(nextSunday.getMonth() + 1)}-${pad(nextSunday.getDate())}`)
 
-    // Allow schedule fetch to complete.
-    await page.waitForTimeout(2_000)
-
-    // Either the closed message appears or time slots appear — both are valid.
+    // Either the closed message or time slots must show once the schedule
+    // has loaded; both are valid. Waited for, not slept on: a fixed 2 s was
+    // too short right after the API restarted, and the test failed with the
+    // page still loading.
     const closedMsg = page.getByText(/closed on this day/i)
     const slots = page.locator('button.font-mono')
-
-    const closedVisible = await closedMsg.isVisible()
-    const slotsCount = await slots.count()
-
-    // At least one outcome must be visible after the schedule loads.
-    expect(closedVisible || slotsCount > 0).toBe(true)
+    await expect.poll(
+      async () => (await closedMsg.isVisible()) || (await slots.count()) > 0,
+      { timeout: 15_000, message: 'neither the closed message nor any slot appeared' },
+    ).toBe(true)
   })
 })
 
@@ -136,19 +141,8 @@ test.describe('booking — form validation', () => {
     await page.waitForSelector('button.card', { timeout: 10_000 })
     await page.locator('button.card').first().click()
 
-    // Find next open weekday.
-    const d = new Date()
-    d.setDate(d.getDate() + 1)
-    while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() + 1)
-    await page.fill('#booking-date', d.toISOString().slice(0, 10))
-    await page.waitForTimeout(1_500)
-
-    const slots = page.locator('button.font-mono')
-    if ((await slots.count()) === 0) {
-      test.skip(true, 'No open slots available')
-      return
-    }
-    await slots.first().click()
+    await pickFirstOpenDay(page)
+    await page.locator('button.font-mono').first().click()
     await page.getByRole('button', { name: /continue/i }).click()
 
     // Step 3: provide an invalid email.

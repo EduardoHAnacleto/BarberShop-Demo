@@ -16,6 +16,9 @@ const COMMANDS: Command[] = [
   { label: 'Services', to: '/admin/services', hint: 'catalogue' },
   { label: 'Reviews', to: '/admin/reviews', hint: 'ratings' },
   { label: 'Schedule', to: '/admin/schedule', hint: 'business hours' },
+  // Was missing: the sidebar lists nine destinations and this listed eight,
+  // making worker schedules the one admin page unreachable from Ctrl+K.
+  { label: 'Worker schedules', to: '/admin/worker-schedules', hint: 'per-worker hours' },
   { label: 'Users', to: '/admin/users', hint: 'accounts' },
 ]
 
@@ -29,7 +32,7 @@ const results = computed(() => {
   const q = query.value.trim().toLowerCase()
   if (!q) return COMMANDS
   return COMMANDS.filter(
-    (c) => c.label.toLowerCase().includes(q) || (c.hint ?? '').includes(q),
+    (c) => c.label.toLowerCase().includes(q) || (c.hint ?? '').toLowerCase().includes(q),
   )
 })
 

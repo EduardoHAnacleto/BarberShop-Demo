@@ -72,3 +72,26 @@ describe('useToast', () => {
     expect(messages).toEqual(['A', 'B', 'C'])
   })
 })
+
+describe('useToast — dismissing from another caller', () => {
+  it('cancels the auto-remove timer of a toast added through a different useToast()', () => {
+    // The real arrangement: a page adds the toast, ToastContainer dismisses
+    // it. Each call used to get its own timer map, so the container's remove()
+    // found nothing to cancel and the timer stayed pending until it fired.
+    vi.useFakeTimers()
+    try {
+      const page = useToast()
+      const container = useToast()
+
+      page.error('Could not save')
+      expect(vi.getTimerCount()).toBe(1)
+
+      container.remove(container.toasts.value[0]!.id)
+
+      expect(container.toasts.value).toHaveLength(0)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

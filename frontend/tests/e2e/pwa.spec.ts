@@ -6,7 +6,7 @@
 //   1. beforeinstallprompt fires — app is considered installable by the browser
 //   2. Offline `/` — page title visible from service-worker cache
 //   3. Service-worker cache — /api/services/all served from SW on second visit
-import { test, expect } from '@playwright/test'
+import { test, expect } from './fixtures'
 
 // ── Test 1: PWA installability ────────────────────────────────────────────────
 test('fires beforeinstallprompt — app meets installability criteria', async ({ page }) => {
@@ -40,9 +40,20 @@ test('fires beforeinstallprompt — app meets installability criteria', async ({
 
 // ── Test 2: Offline page load ─────────────────────────────────────────────────
 test('landing page is accessible offline after first visit', async ({ page, context }) => {
-  // First visit: let the service worker cache all assets.
+  // First visit: this is what installs the service worker.
   await page.goto('/')
   await page.waitForLoadState('networkidle')
+
+  // Wait for it to take control. The navigation above completed before the
+  // worker existed, so that response never passed through it.
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 15_000 })
+
+  // One more online load, now served through the worker, which is what puts
+  // the document in the runtime cache. Documents are cached with NetworkFirst
+  // (the app is server-rendered, so no page is in the precache manifest), and
+  // NetworkFirst can only serve what it has already seen — the test used to
+  // go offline with an empty page cache and get a blank document back.
+  await page.reload({ waitUntil: 'networkidle' })
 
   // Go offline and reload.
   await context.setOffline(true)

@@ -1,45 +1,27 @@
 // Pinia store for admin review moderation.
-import type { Review } from '~/types'
+// Read + delete only: reviews are written by customers from the client portal,
+// never created or edited here.
+import type { Review, ReviewRequest } from '~/types'
 
 export const useReviewsStore = defineStore('reviews', () => {
-  const items = ref<Review[]>([])
-  const loading = ref(false)
-  const error = ref<string | null>(null)
-
   const { api } = useApi()
-  const toast = useToast()
-  const signalr = useSignalR()
+  const { onReviewsChanged } = useSignalR()
 
-  async function fetchAll(): Promise<void> {
-    loading.value = true
-    error.value = null
-    try {
-      items.value = await api.reviews.all()
-    } catch (e: unknown) {
-      error.value = (e as Error).message
-    } finally {
-      loading.value = false
-    }
-  }
+  // TBody is the review *request* shape, not Partial<Review>: reviews are
+  // created from the customer portal with a narrower payload.
+  const base = useResourceCrud<Review, ReviewRequest>({
+    label: 'Review',
+    api: api.reviews,
+    onChanged: onReviewsChanged,
+  })
 
-  // Removes a review (moderation). Returns true on success.
+  // Drops the row locally as well as on the server, so the table updates even
+  // if the realtime push is delayed or the hub is down.
   async function remove(id: number): Promise<boolean> {
-    try {
-      await api.reviews.delete(id)
-      items.value = items.value.filter((r) => r.id !== id)
-      toast.success('Review removed')
-      return true
-    } catch (e: unknown) {
-      const msg = (e as { response?: { data?: string } }).response?.data ?? 'Failed to remove review'
-      toast.error(typeof msg === 'string' ? msg : 'Failed to remove review')
-      return false
-    }
+    const ok = await base.remove(id)
+    if (ok) base.items.value = base.items.value.filter((r) => r.id !== id)
+    return ok
   }
 
-  // Subscribes to the reviews SignalR hub.
-  function subscribeRealtime(): () => void {
-    return signalr.onReviewsChanged(() => fetchAll())
-  }
-
-  return { items, loading, error, fetchAll, remove, subscribeRealtime }
+  return { ...base, remove }
 })

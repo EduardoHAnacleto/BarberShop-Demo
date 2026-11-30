@@ -12,7 +12,14 @@ definePageMeta({ layout: 'admin', middleware: 'admin' })
 // ── Stores ─────────────────────────────────────────────────────────────────
 
 const scheduleStore = useScheduleStore()
-const { schedules, closures, loading } = storeToRefs(scheduleStore)
+const {
+  schedules,
+  closures,
+  schedulesLoading,
+  closuresLoading,
+  schedulesError,
+  closuresError,
+} = storeToRefs(scheduleStore)
 
 // ── Weekly schedule ────────────────────────────────────────────────────────
 
@@ -34,12 +41,36 @@ const draft = reactive<Record<number, BusinessSchedule>>({})
 // Per-row saving flag so we only spin the relevant Save button.
 const rowSaving = reactive<Record<number, boolean>>({})
 
-// Builds (or rebuilds) the draft state whenever schedules change.
-watchEffect(() => {
-  for (const s of schedules.value) {
-    draft[s.id] = { ...s }
-  }
-})
+// Rows the operator has touched since their last save. Edits to these survive
+// a refetch; everything else is re-seeded from the server.
+const dirtyRows = reactive(new Set<number>())
+
+// Edit counter per row, so a save only clears the dirty flag when nothing was
+// typed into the row while the request was in flight.
+const rowEdits: Record<number, number> = {}
+
+function markDirty(id: number): void {
+  dirtyRows.add(id)
+  rowEdits[id] = (rowEdits[id] ?? 0) + 1
+}
+
+// Seeds the draft from the server data, preserving rows with unsaved edits.
+//
+// This used to be a watchEffect that overwrote every row unconditionally. Since
+// updateSchedule() refetches on success, saving Monday wiped an unsaved change
+// to Tuesday — silently, with a success toast and no visual cue, so the
+// operator left believing both had been stored. A ScheduleChanged push from
+// another admin did the same thing to every open edit.
+watch(
+  schedules,
+  (rows) => {
+    for (const s of rows) {
+      if (dirtyRows.has(s.id)) continue
+      draft[s.id] = { ...s }
+    }
+  },
+  { immediate: true, deep: true },
+)
 
 // Schedules sorted by dayOfWeek so the table renders Sun → Sat.
 const sortedSchedules = computed(() =>
@@ -64,7 +95,8 @@ async function saveRow(id: number): Promise<void> {
   if (!row) return
 
   rowSaving[id] = true
-  await scheduleStore.updateSchedule(id, {
+  const editsAtSave = rowEdits[id]
+  const ok = await scheduleStore.updateSchedule(id, {
     dayOfWeek: row.dayOfWeek,
     isOpen: row.isOpen,
     openTime: toApiTime(row.openTime ?? '') ?? undefined,
@@ -72,6 +104,13 @@ async function saveRow(id: number): Promise<void> {
     breakStart: toApiTime(row.breakStart ?? '') ?? undefined,
     breakEnd: toApiTime(row.breakEnd ?? '') ?? undefined,
   })
+  // Saved: the row has no unsaved edits any more, so the next refetch may
+  // re-seed it. The flag used to stay set forever, and the watcher above then
+  // skipped this row on every later refetch. Another admin's change to the
+  // same day never reached the screen, and the next Save here sent the stale
+  // values back, silently reverting it. A failed save keeps the flag, so the
+  // operator's edit is not lost.
+  if (ok && rowEdits[id] === editsAtSave) dirtyRows.delete(id)
   rowSaving[id] = false
 }
 
@@ -156,18 +195,16 @@ function closureUntilLabel(c: WorkingHours): string {
 
 // ── Lifecycle ───────────────────────────────────────────────────────────────
 
-let unsubscribe: (() => void) | null = null
+useRealtimePage(() => scheduleStore.subscribeRealtime())
 
-onMounted(async () => {
-  await Promise.all([scheduleStore.fetchSchedule(), scheduleStore.fetchClosures()])
-  unsubscribe = scheduleStore.subscribeRealtime()
+onMounted(() => {
+  void Promise.all([scheduleStore.fetchSchedule(), scheduleStore.fetchClosures()])
 })
-
-onUnmounted(() => unsubscribe?.())
 </script>
 
 <template>
   <div class="p-6 space-y-8">
+
     <!-- Page header -->
     <div>
       <h1 class="font-display text-2xl text-primary">Schedule</h1>
@@ -177,6 +214,15 @@ onUnmounted(() => unsubscribe?.())
     <!-- ── Section 1: Weekly schedule ──────────────────────────────────── -->
     <section class="space-y-3">
       <h2 class="font-display text-lg text-primary">Weekly hours</h2>
+
+      <!--
+        Load failure, surfaced instead of falling through to the empty state.
+        Without this an API outage read as "no records", which the operator has
+        no way to distinguish from a genuinely empty table. Each list has its
+        own error and its own Retry: there used to be one of each for both, so
+        retrying the weekly hours hid a closures failure that was still there.
+      -->
+      <UiErrorState :message="schedulesError" @retry="scheduleStore.fetchSchedule()" />
 
       <div class="table-wrapper">
         <table class="table">
@@ -192,7 +238,7 @@ onUnmounted(() => unsubscribe?.())
             </tr>
           </thead>
           <tbody>
-            <template v-if="loading && sortedSchedules.length === 0">
+            <template v-if="schedulesLoading && sortedSchedules.length === 0">
               <tr v-for="i in 7" :key="i">
                 <td colspan="7"><UiSkeleton height="h-12" /></td>
               </tr>
@@ -206,6 +252,7 @@ onUnmounted(() => unsubscribe?.())
                   type="checkbox"
                   class="accent-gold-500 w-4 h-4"
                   :aria-label="`Toggle ${DAY_LABELS[row.dayOfWeek]} open`"
+                  @change="markDirty(row.id)"
                 >
               </td>
               <td :class="{ 'opacity-50 pointer-events-none': !draft[row.id]?.isOpen }">
@@ -213,7 +260,8 @@ onUnmounted(() => unsubscribe?.())
                   :value="toInputTime(draft[row.id]?.openTime)"
                   class="input input-sm font-mono"
                   type="time"
-                  @input="(e) => draft[row.id]!.openTime = (e.target as HTMLInputElement).value"
+                  :aria-label="`${DAY_LABELS[row.dayOfWeek]} opening time`"
+                  @input="(e) => { draft[row.id]!.openTime = (e.target as HTMLInputElement).value; markDirty(row.id) }"
                 >
               </td>
               <td :class="{ 'opacity-50 pointer-events-none': !draft[row.id]?.isOpen }">
@@ -221,7 +269,8 @@ onUnmounted(() => unsubscribe?.())
                   :value="toInputTime(draft[row.id]?.closeTime)"
                   class="input input-sm font-mono"
                   type="time"
-                  @input="(e) => draft[row.id]!.closeTime = (e.target as HTMLInputElement).value"
+                  :aria-label="`${DAY_LABELS[row.dayOfWeek]} closing time`"
+                  @input="(e) => { draft[row.id]!.closeTime = (e.target as HTMLInputElement).value; markDirty(row.id) }"
                 >
               </td>
               <td :class="{ 'opacity-50 pointer-events-none': !draft[row.id]?.isOpen }">
@@ -229,7 +278,8 @@ onUnmounted(() => unsubscribe?.())
                   :value="toInputTime(draft[row.id]?.breakStart)"
                   class="input input-sm font-mono"
                   type="time"
-                  @input="(e) => draft[row.id]!.breakStart = (e.target as HTMLInputElement).value"
+                  :aria-label="`${DAY_LABELS[row.dayOfWeek]} break start`"
+                  @input="(e) => { draft[row.id]!.breakStart = (e.target as HTMLInputElement).value; markDirty(row.id) }"
                 >
               </td>
               <td :class="{ 'opacity-50 pointer-events-none': !draft[row.id]?.isOpen }">
@@ -237,7 +287,8 @@ onUnmounted(() => unsubscribe?.())
                   :value="toInputTime(draft[row.id]?.breakEnd)"
                   class="input input-sm font-mono"
                   type="time"
-                  @input="(e) => draft[row.id]!.breakEnd = (e.target as HTMLInputElement).value"
+                  :aria-label="`${DAY_LABELS[row.dayOfWeek]} break end`"
+                  @input="(e) => { draft[row.id]!.breakEnd = (e.target as HTMLInputElement).value; markDirty(row.id) }"
                 >
               </td>
               <td>
@@ -269,6 +320,8 @@ onUnmounted(() => unsubscribe?.())
         </button>
       </div>
 
+      <UiErrorState :message="closuresError" @retry="scheduleStore.fetchClosures()" />
+
       <div class="table-wrapper">
         <table class="table">
           <thead>
@@ -280,7 +333,16 @@ onUnmounted(() => unsubscribe?.())
             </tr>
           </thead>
           <tbody>
-            <tr v-if="closures.length === 0">
+            <!--
+              "No closures scheduled" is a claim about the data, so it is only
+              made once the closures have actually loaded: not while they are
+              loading, and not when the load failed (the error above says so).
+            -->
+            <tr v-if="closures.length === 0 && closuresLoading">
+              <td colspan="4"><UiSkeleton height="h-12" /></td>
+            </tr>
+
+            <tr v-else-if="closures.length === 0 && !closuresError">
               <td colspan="4" class="text-center text-muted py-8">No closures scheduled</td>
             </tr>
 

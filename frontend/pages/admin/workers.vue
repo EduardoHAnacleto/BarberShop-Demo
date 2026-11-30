@@ -11,7 +11,7 @@ definePageMeta({ layout: 'admin', middleware: 'admin' })
 const workersStore = useWorkersStore()
 const servicesStore = useServicesStore()
 
-const { items, loading } = storeToRefs(workersStore)
+const { items, loading, error } = storeToRefs(workersStore)
 
 // ── Filter ─────────────────────────────────────────────────────────────────
 
@@ -29,49 +29,37 @@ const filtered = computed(() => {
   )
 })
 
-// ── Sort state ─────────────────────────────────────────────────────────────
+// ── Sort + pagination ──────────────────────────────────────────────────────
 
 type WorkerSortKey = 'name' | 'position' | 'wage' | 'services'
 
-const sortKey = ref<WorkerSortKey>('name')
-const sortDir = ref<'asc' | 'desc'>('asc')
-
-function toggleSort(key: WorkerSortKey): void {
-  if (sortKey.value === key) sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc'
-  else { sortKey.value = key; sortDir.value = 'asc' }
-}
-
-const sorted = computed(() => {
-  const d = sortDir.value === 'asc' ? 1 : -1
-  return [...filtered.value].sort((a, b) => {
-    switch (sortKey.value) {
-      case 'name':     return d * a.name.localeCompare(b.name)
-      case 'position': return d * a.position.localeCompare(b.position)
-      case 'wage':     return d * (a.wagePerHour - b.wagePerHour)
-      case 'services': return d * (a.providedServices.length - b.providedServices.length)
-      default:         return 0
-    }
+const { sortKey, sortDir, toggleSort, sorted, paginated, loadMore } =
+  useSortableList<Worker, WorkerSortKey>(filtered, {
+    resetOn: [searchQuery],
+    defaultKey: 'name',
+    pageSize: 20,
+    comparators: {
+      name: (a, b, d) => d * a.name.localeCompare(b.name),
+      position: (a, b, d) => d * a.position.localeCompare(b.position),
+      wage: (a, b, d) => d * (a.wagePerHour - b.wagePerHour),
+      services: (a, b, d) => d * (a.providedServices.length - b.providedServices.length),
+    },
   })
-})
-
-// ── Pagination ─────────────────────────────────────────────────────────────
-
-const pageSize = ref(20)
-
-// Reset to first page whenever filter or sort changes.
-watch([searchQuery, sortKey, sortDir], () => { pageSize.value = 20 })
-
-const paginated = computed(() => sorted.value.slice(0, pageSize.value))
-
-function loadMore(): void { pageSize.value += 20 }
 
 // ── Create / Edit modal ────────────────────────────────────────────────────
 
-const showModal = ref(false)
-const editing = ref<Worker | null>(null)
+interface WorkerForm {
+  name: string
+  email: string
+  phoneNumber: string
+  address: string
+  position: string
+  wagePerHour: number
+  dateOfBirth: string
+  servicesId: number[]
+}
 
-// Reactive form state bound to the modal inputs.
-const form = reactive({
+const blankWorker = (): WorkerForm => ({
   name: '',
   email: '',
   phoneNumber: '',
@@ -79,34 +67,20 @@ const form = reactive({
   position: '',
   wagePerHour: 0,
   dateOfBirth: '',
-  servicesId: [] as number[],
+  servicesId: [],
 })
 
-const saving = ref(false)
-
-// Client-side validation: name ≥ 10 chars, salary > 0, email present.
-const formValid = computed(
-  () => form.name.trim().length >= 10 && form.wagePerHour > 0 && form.email.trim() !== '',
-)
-
-function openCreate(): void {
-  editing.value = null
-  Object.assign(form, {
-    name: '',
-    email: '',
-    phoneNumber: '',
-    address: '',
-    position: '',
-    wagePerHour: 0,
-    dateOfBirth: '',
-    servicesId: [],
-  })
-  showModal.value = true
-}
-
-function openEdit(w: Worker): void {
-  editing.value = w
-  Object.assign(form, {
+const {
+  isOpen: showModal,
+  editing,
+  form,
+  saving,
+  openCreate,
+  openEdit,
+  submit,
+} = useCrudModal<Worker, WorkerForm>({
+  blank: blankWorker,
+  toForm: (w) => ({
     name: w.name,
     email: w.email,
     phoneNumber: w.phoneNumber,
@@ -115,9 +89,23 @@ function openEdit(w: Worker): void {
     wagePerHour: w.wagePerHour,
     dateOfBirth: w.dateOfBirth?.slice(0, 10) ?? '',
     servicesId: w.providedServices.map((s) => s.id),
-  })
-  showModal.value = true
-}
+  }),
+  persist: (row, draft) => {
+    // An empty field is sent as null, never as "": an empty string breaks the
+    // .NET DateTime deserializer with a 400. Not omitted either: the API
+    // reads an omitted date of birth as "leave it as it is", so clearing the
+    // field would silently keep the old date (as on the customers page).
+    const { dateOfBirth, ...rest } = draft
+    const body: Partial<Worker> = { ...rest, dateOfBirth: dateOfBirth || null }
+    return row ? workersStore.update(row.id, body) : workersStore.create(body)
+  },
+  onSaved: () => workersStore.fetchAll(),
+})
+
+// Client-side validation: name ≥ 10 chars, salary > 0, email present.
+const formValid = computed(
+  () => form.name.trim().length >= 10 && form.wagePerHour > 0 && form.email.trim() !== '',
+)
 
 // Toggles a service ID in the servicesId array.
 function toggleService(id: number): void {
@@ -128,59 +116,43 @@ function toggleService(id: number): void {
   }
 }
 
+// Guard lives here, not on the button: the form can still submit with Enter.
 async function saveWorker(): Promise<void> {
   if (!formValid.value) return
-  saving.value = true
-  // Empty-string dates break the .NET DateTime deserializer with a 400, so
-  // omit dateOfBirth entirely when the user did not fill it.
-  const { dateOfBirth, ...rest } = form
-  const body: Partial<Worker> = dateOfBirth ? { ...rest, dateOfBirth } : rest
-  const ok = editing.value
-    ? await workersStore.update(editing.value.id, body)
-    : await workersStore.create(body)
-  saving.value = false
-  if (ok) {
-    showModal.value = false
-    await workersStore.fetchAll()
-  }
+  await submit()
 }
 
 // ── Delete confirmation ─────────────────────────────────────────────────────
 
-const showDeleteDialog = ref(false)
-const deleteTarget = ref<Worker | null>(null)
-
-function promptDelete(w: Worker): void {
-  deleteTarget.value = w
-  showDeleteDialog.value = true
-}
-
-async function confirmDelete(): Promise<void> {
-  if (!deleteTarget.value) return
-  const ok = await workersStore.remove(deleteTarget.value.id)
-  if (ok) {
-    showDeleteDialog.value = false
-    deleteTarget.value = null
-    await workersStore.fetchAll()
-  }
-}
+const {
+  isOpen: showDeleteDialog,
+  target: deleteTarget,
+  prompt: promptDelete,
+  confirm: confirmDelete,
+} = useDeleteConfirm<Worker>(async (w) => {
+  const ok = await workersStore.remove(w.id)
+  if (ok) await workersStore.fetchAll()
+  return ok
+})
 
 // ── Lifecycle ───────────────────────────────────────────────────────────────
 
-let unsubscribe: (() => void) | null = null
+useRealtimePage(() => workersStore.subscribeRealtime())
 
-onMounted(async () => {
-  await Promise.all([workersStore.fetchAll(), servicesStore.fetchAll()])
-  unsubscribe = workersStore.subscribeRealtime()
-})
-
-onUnmounted(() => {
-  unsubscribe?.()
+onMounted(() => {
+  void Promise.all([workersStore.fetchAll(), servicesStore.fetchAll()])
 })
 </script>
 
 <template>
   <div class="p-6 space-y-6">
+
+    <!--
+      Load failure, surfaced instead of falling through to the empty state.
+      Without this an API outage read as "no records", which the operator has
+      no way to distinguish from a genuinely empty table.
+    -->
+    <UiErrorState :message="error" @retry="workersStore.fetchAll()" />
     <!-- Page header -->
     <div class="flex items-center justify-between">
       <h1 class="font-display text-2xl text-primary">Workers</h1>

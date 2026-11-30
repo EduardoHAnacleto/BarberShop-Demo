@@ -8,7 +8,22 @@ FROM node:22-alpine AS build
 WORKDIR /app
 
 COPY package*.json ./
-RUN npm install
+# Pin npm itself, not just the dependency tree. node:22-alpine ships npm 10.x,
+# which mis-resolves optional peer dependencies of transitive packages: it
+# demands a lock entry for `commander@13`, an *optional* peer of
+# `@bomb.sh/tab` (a nuxt dependency), and aborts `npm ci` with
+# "Missing: commander@13.1.0 from lock file". npm 11 honours
+# peerDependenciesMeta.optional and omits it correctly, which is why the lock
+# is right and every local check passes while the image build fails.
+# Pinning the version keeps the build independent of whatever npm the base
+# image happens to bundle — the point of using `npm ci` in the first place.
+RUN npm i -g npm@11.13.0
+
+# `npm ci` (not `npm install`) so the build is reproducible: it installs exactly
+# what package-lock.json pins and fails if the lock and package.json disagree.
+# With `npm install`, two builds of the same commit could resolve different
+# transitive versions and a broken upstream patch release would ship unreviewed.
+RUN npm ci
 
 ARG NUXT_PUBLIC_API_BASE=http://api:8080
 ARG NUXT_PUBLIC_GOOGLE_CLIENT_ID=
@@ -81,7 +96,12 @@ ENV NODE_ENV=production
 ENV PORT=3000
 ENV HOST=0.0.0.0
 
-COPY --from=build /app/.output ./.output
+COPY --from=build --chown=node:node /app/.output ./.output
+
+# Drop root. The node image ships an unprivileged `node` user; without this the
+# server process runs as uid 0 inside the container, so any RCE in the Node
+# process starts with root in that namespace.
+USER node
 
 EXPOSE 3000
 

@@ -2,26 +2,47 @@
 // Displays real-time shop open/closed status by polling the API every 5 minutes.
 // Emits no events — purely presentational with its own data lifecycle.
 import type { BusinessSchedule } from '~/types'
+import { zonedDayOfWeek, zonedNowWallClock } from '~/utils/localDate'
 
 const { api } = useApi()
+const shopTimeZone = useRuntimeConfig().public.shopTimeZone as string
 
-// null indicates the first fetch has not completed yet (show skeleton).
-const isOpen = ref<boolean | null>(null)
+// 'loading' until the first check settles (show skeleton). 'unknown' when the
+// open-state call failed: the banner then shows nothing at all.
+//
+// Errors used to be swallowed with the state left as it was. If the very first
+// call failed the skeleton spun forever, and a failure on a later poll kept
+// showing an answer that may no longer be true. An outage must not be
+// presented as "Closed" (or as "Open Now"): it is neither, we just don't know.
+const status = ref<'loading' | 'open' | 'closed' | 'unknown'>('loading')
 const scheduleToday = ref<BusinessSchedule | null>(null)
 
 // Fetches both the open-state flag and today's schedule for the time text.
 async function checkStatus(): Promise<void> {
-  try {
-    const now = new Date().toISOString()
-    const result = await api.schedule.isOpen(now)
-    isOpen.value = result.isOpen
+  // Send the shop's wall-clock time, not an instant. The API compares the
+  // value's raw DayOfWeek/TimeOfDay against the business hours without any
+  // timezone conversion, so sending `toISOString()` (UTC, with a Z) made it
+  // compare UTC hours against local opening hours — the banner read "Closed"
+  // at 17:00 in a UTC-3 shop and "Open Now" at 07:00. Deriving both the time
+  // and the weekday from the same zone, and the same instant, also stops the
+  // badge and the "Opens at" text from disagreeing across midnight.
+  const now = new Date()
 
-    // Fetch today's schedule so we can display open/close times.
-    const dayOfWeek = new Date().getDay()
-    scheduleToday.value = await api.schedule.getByDay(dayOfWeek)
-  } catch {
-    // Fail silently — the banner remains in its current state.
+  // Settled independently: the times are decoration, so a failure fetching
+  // them must not throw away a good open/closed answer, or the reverse.
+  const [openResult, dayResult] = await Promise.allSettled([
+    api.schedule.isOpen(zonedNowWallClock(shopTimeZone, now)),
+    api.schedule.getByDay(zonedDayOfWeek(shopTimeZone, now)),
+  ])
+
+  if (openResult.status === 'fulfilled') {
+    status.value = openResult.value.isOpen ? 'open' : 'closed'
+  } else {
+    status.value = 'unknown'
   }
+  // Dropped on failure rather than kept: yesterday's hours shown under
+  // today's badge would be wrong, and no time text is the honest fallback.
+  scheduleToday.value = dayResult.status === 'fulfilled' ? dayResult.value : null
 }
 
 // Strips the seconds portion from a TimeSpan string (HH:mm:ss → HH:mm).
@@ -50,12 +71,12 @@ onUnmounted(() => {
   <!-- Inline flex container — the parent controls layout/alignment. -->
   <div class="flex items-center gap-3">
     <!-- Loading skeleton while the first fetch is in-flight. -->
-    <template v-if="isOpen === null">
+    <template v-if="status === 'loading'">
       <UiSkeleton height="h-7" class="w-28" />
     </template>
 
     <!-- Open state: green badge + closing time. -->
-    <template v-else-if="isOpen">
+    <template v-else-if="status === 'open'">
       <span class="badge badge-green">Open Now</span>
       <span v-if="scheduleToday?.closeTime" class="text-sm text-secondary">
         Closes at {{ fmtTime(scheduleToday.closeTime) }}
@@ -63,12 +84,14 @@ onUnmounted(() => {
     </template>
 
     <!-- Closed state: red badge + next opening time. -->
-    <template v-else>
+    <template v-else-if="status === 'closed'">
       <span class="badge badge-red">Closed</span>
       <span v-if="scheduleToday?.openTime" class="text-sm text-secondary">
         Opens at {{ fmtTime(scheduleToday.openTime) }}
       </span>
       <span v-else class="text-sm text-secondary">Check back later</span>
     </template>
+
+    <!-- 'unknown' renders nothing: no badge beats a wrong one. -->
   </div>
 </template>

@@ -13,11 +13,30 @@ export const useScheduleStore = defineStore('schedule', () => {
   // Exceptional closures (holidays, refurbishments, etc.).
   const closures = ref<WorkingHours[]>([])
 
-  // True while any async operation is in flight.
-  const loading = ref(false)
+  // Load state is tracked per resource. The two lists are fetched in parallel
+  // and used to share one `loading` and one `error`: each fetch reset `error`
+  // when it started and cleared `loading` when it finished. A failed closures
+  // load was wiped by the next schedule fetch (the page's Retry, or any hub
+  // push), and the closures table then said "No closures scheduled" while
+  // closures existed. And whichever request finished first switched the
+  // weekly table's skeleton off while the other was still loading.
+  const schedulesLoading = ref(false)
+  const closuresLoading = ref(false)
 
-  // Set to the error message when the last operation failed; null otherwise.
-  const error = ref<string | null>(null)
+  // The message of the last failed load of each list; null once it loads.
+  const schedulesError = ref<string | null>(null)
+  const closuresError = ref<string | null>(null)
+
+  // Combined views, for callers that only need "anything loading / failing".
+  const loading = computed(() => schedulesLoading.value || closuresLoading.value)
+  const error = computed(() => schedulesError.value ?? closuresError.value)
+
+  // Monotonic request ids, one per list. The page's initial load, its Retry
+  // buttons and every ScheduleChanged push can overlap; only the newest
+  // request of a list may write its data, error and loading flag, so an older
+  // one finishing last cannot undo it.
+  let schedulesRequestId = 0
+  let closuresRequestId = 0
 
   // ── Dependencies ───────────────────────────────────────────────────────────
 
@@ -28,28 +47,39 @@ export const useScheduleStore = defineStore('schedule', () => {
   // ── Actions ────────────────────────────────────────────────────────────────
 
   // Loads the weekly schedule from the API.
+  //
+  // The error is cleared only when the list actually loads, not when a new
+  // attempt starts, so the failure stays on screen while a retry is running.
   async function fetchSchedule(): Promise<void> {
-    loading.value = true
-    error.value = null
+    const requestId = ++schedulesRequestId
+    schedulesLoading.value = true
     try {
-      schedules.value = await api.schedule.getSchedule()
+      const rows = await api.schedule.getSchedule()
+      if (requestId !== schedulesRequestId) return
+      schedules.value = rows
+      schedulesError.value = null
     } catch (e: unknown) {
-      error.value = (e as Error).message
+      if (requestId !== schedulesRequestId) return
+      schedulesError.value = (e as Error).message
     } finally {
-      loading.value = false
+      if (requestId === schedulesRequestId) schedulesLoading.value = false
     }
   }
 
-  // Loads exceptional closures from the API.
+  // Loads exceptional closures from the API. Same rules as fetchSchedule.
   async function fetchClosures(): Promise<void> {
-    loading.value = true
-    error.value = null
+    const requestId = ++closuresRequestId
+    closuresLoading.value = true
     try {
-      closures.value = await api.schedule.getClosures()
+      const rows = await api.schedule.getClosures()
+      if (requestId !== closuresRequestId) return
+      closures.value = rows
+      closuresError.value = null
     } catch (e: unknown) {
-      error.value = (e as Error).message
+      if (requestId !== closuresRequestId) return
+      closuresError.value = (e as Error).message
     } finally {
-      loading.value = false
+      if (requestId === closuresRequestId) closuresLoading.value = false
     }
   }
 
@@ -62,8 +92,7 @@ export const useScheduleStore = defineStore('schedule', () => {
       await fetchSchedule()
       return true
     } catch (e: unknown) {
-      const msg = (e as { response?: { data?: string } }).response?.data ?? 'Failed to update schedule'
-      toast.error(typeof msg === 'string' ? msg : 'Failed to update schedule')
+      toast.error(apiErrorMessage(e, 'Failed to update schedule'))
       return false
     }
   }
@@ -76,8 +105,7 @@ export const useScheduleStore = defineStore('schedule', () => {
       await fetchClosures()
       return true
     } catch (e: unknown) {
-      const msg = (e as { response?: { data?: string } }).response?.data ?? 'Failed to add closure'
-      toast.error(typeof msg === 'string' ? msg : 'Failed to add closure')
+      toast.error(apiErrorMessage(e, 'Failed to add closure'))
       return false
     }
   }
@@ -90,20 +118,22 @@ export const useScheduleStore = defineStore('schedule', () => {
       await fetchClosures()
       return true
     } catch (e: unknown) {
-      const msg = (e as { response?: { data?: string } }).response?.data ?? 'Failed to remove closure'
-      toast.error(typeof msg === 'string' ? msg : 'Failed to remove closure')
+      toast.error(apiErrorMessage(e, 'Failed to remove closure'))
       return false
     }
   }
 
-  // Asks the API whether the shop is open at the given timestamp. Returns
-  // false on any error so callers can render a "closed" state safely.
-  async function checkIsOpen(dateTime: string): Promise<boolean> {
+  // Asks the API whether the shop is open at the given timestamp. Returns null
+  // when the answer is unknown (the call failed), so callers render nothing
+  // rather than a verdict. This used to return false on error, which made an
+  // API outage read as "Shop Closed" on the admin dashboard: a definite answer
+  // the server never gave.
+  async function checkIsOpen(dateTime: string): Promise<boolean | null> {
     try {
       const result = await api.schedule.isOpen(dateTime)
       return result.isOpen
     } catch {
-      return false
+      return null
     }
   }
 
@@ -120,6 +150,10 @@ export const useScheduleStore = defineStore('schedule', () => {
   return {
     schedules,
     closures,
+    schedulesLoading,
+    closuresLoading,
+    schedulesError,
+    closuresError,
     loading,
     error,
     fetchSchedule,

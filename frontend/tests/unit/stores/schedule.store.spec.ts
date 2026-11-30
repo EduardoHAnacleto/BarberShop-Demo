@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
 import { ClosureType } from '~/types'
+import type { WorkingHours } from '~/types'
 
 // ── Mocks ─────────────────────────────────────────────────────────────────────
 
@@ -85,6 +86,86 @@ describe('schedule store — fetchClosures()', () => {
   })
 })
 
+// A promise the test resolves by hand, to hold a request in flight.
+function deferred<T>() {
+  let resolve!: (v: T) => void
+  const promise = new Promise<T>((r) => { resolve = r })
+  return { promise, resolve }
+}
+
+describe('schedule store — separate load state per list', () => {
+  it('keeps a closures failure when the weekly schedule is (re)fetched', async () => {
+    mockGetClosures.mockRejectedValueOnce(new Error('closures down'))
+    mockGetSchedule.mockResolvedValue([])
+
+    const store = useScheduleStore()
+    await Promise.all([store.fetchSchedule(), store.fetchClosures()])
+    expect(store.closuresError).toBe('closures down')
+
+    // The bug: fetchSchedule reset the one shared error when it started.
+    await store.fetchSchedule()
+
+    expect(store.closuresError).toBe('closures down')
+    expect(store.schedulesError).toBeNull()
+    expect(store.error).toBe('closures down')
+  })
+
+  it('keeps the error on screen while a retry runs, and clears it on success', async () => {
+    mockGetClosures.mockRejectedValueOnce(new Error('closures down'))
+    const store = useScheduleStore()
+    await store.fetchClosures()
+
+    const retry = deferred<WorkingHours[]>()
+    mockGetClosures.mockReturnValueOnce(retry.promise)
+    const pending = store.fetchClosures()
+    expect(store.closuresError).toBe('closures down')
+    expect(store.closuresLoading).toBe(true)
+
+    retry.resolve([])
+    await pending
+    expect(store.closuresError).toBeNull()
+    expect(store.closuresLoading).toBe(false)
+  })
+
+  it('stays loading until both lists have loaded, whichever finishes first', async () => {
+    const schedule = deferred<[]>()
+    mockGetSchedule.mockReturnValueOnce(schedule.promise)
+    mockGetClosures.mockResolvedValueOnce([])
+
+    const store = useScheduleStore()
+    const scheduleDone = store.fetchSchedule()
+    await store.fetchClosures()
+
+    // Closures are done, the weekly schedule is not. The shared flag used to
+    // be switched off here by whichever request finished first.
+    expect(store.closuresLoading).toBe(false)
+    expect(store.schedulesLoading).toBe(true)
+    expect(store.loading).toBe(true)
+
+    schedule.resolve([])
+    await scheduleDone
+    expect(store.loading).toBe(false)
+  })
+
+  it('ignores an older closures response that resolves after a newer one', async () => {
+    const older = deferred<WorkingHours[]>()
+    const newer = deferred<WorkingHours[]>()
+    mockGetClosures.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise)
+
+    const store = useScheduleStore()
+    const first = store.fetchClosures()
+    const second = store.fetchClosures()
+
+    newer.resolve([{ id: 2, closedFrom: '2026-12-31T00:00:00', reason: 'New', closureType: ClosureType.UntilNextOpening }])
+    await second
+    older.resolve([{ id: 1, closedFrom: '2026-12-25T00:00:00', reason: 'Old', closureType: ClosureType.UntilNextOpening }])
+    await first
+
+    expect(store.closures.map((c) => c.reason)).toEqual(['New'])
+    expect(store.closuresLoading).toBe(false)
+  })
+})
+
 describe('schedule store — updateSchedule()', () => {
   it('calls toast.success and re-fetches the schedule on success', async () => {
     mockUpdateSchedule.mockResolvedValueOnce(null)
@@ -144,13 +225,15 @@ describe('schedule store — checkIsOpen()', () => {
     expect(result).toBe(false)
   })
 
-  it('returns false on API error (safe default)', async () => {
+  it('returns null (unknown), not false, on API error', async () => {
+    // false used to be the "safe default", which the dashboard rendered as
+    // "Shop Closed": an outage presented as a definite answer.
     mockIsOpen.mockRejectedValueOnce(new Error('boom'))
 
     const store = useScheduleStore()
     const result = await store.checkIsOpen('2026-05-14T15:00:00Z')
 
-    expect(result).toBe(false)
+    expect(result).toBeNull()
   })
 })
 

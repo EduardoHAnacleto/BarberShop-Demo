@@ -14,6 +14,14 @@ defaults:
   run:
     working-directory: frontend
 
+# Every job that installs pins npm 11 first. node:22 ships npm 10.9.x, which
+# mis-handles optional peer dependencies of transitive packages: it demands a
+# lock entry for commander@13, an *optional* peer of @bomb.sh/tab (a nuxt
+# dependency), and aborts `npm ci` with "Missing: commander@13.1.0 from lock
+# file". The lock file is correct — npm 11 honours peerDependenciesMeta.optional
+# and resolves the identical tree. frontend/Dockerfile pins the same version
+# for the same reason; keep the two in step.
+
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -21,6 +29,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: '22', cache: 'npm', cache-dependency-path: frontend/package-lock.json }
+      - run: npm i -g npm@11.13.0
       - run: npm ci
       - run: npm run lint
       - run: npx vue-tsc --noEmit
@@ -38,6 +47,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: '22', cache: 'npm', cache-dependency-path: frontend/package-lock.json }
+      - run: npm i -g npm@11.13.0
       - run: npm ci
       - run: npm run test:unit -- --reporter=verbose --coverage
       - uses: actions/upload-artifact@v4
@@ -50,6 +60,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: '22', cache: 'npm', cache-dependency-path: frontend/package-lock.json }
+      - run: npm i -g npm@11.13.0
       - run: npm ci
       - run: npm run build
         env:
@@ -78,6 +89,7 @@ jobs:
           DEMO_API_PORT: '8080'
           DEMO_CORS_ALLOWED_ORIGINS: http://localhost:3000
           DEMO_RESET_INTERVAL_HOURS: '0'
+      - run: npm i -g npm@11.13.0
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run build
@@ -89,18 +101,17 @@ jobs:
       # in at build time: without them the browser calls /api on the front's
       # own origin and SSR looks for a Docker host named `api`.
       #
-      # Only the specs that pass against the Portfolio API run here. Left out,
-      # and why: auth (expects ?redirect= on /admin, and a lockout the demo
-      # logins are exempt from), sprint070726 (other seed accounts, fixed
-      # dates), appointments, customers, services, schedule, responsive, pwa
-      # (selectors and assertions out of date with the current UI, or tied to
-      # the SQL Server seed), a11y (colour-contrast violations to fix in the
-      # app first). Chromium only.
+      # The whole chromium suite runs, minus the tests written against the
+      # full stack's SQL Server seed, whose accounts and barbers the demo seed
+      # does not have: all of sprint070726.spec.ts (james.carter@barbershop.com,
+      # emily.johnson@example.com), and three more that name James Carter or
+      # Emily (--grep-invert matches file names too). Against the Portfolio
+      # API that is 97 passed and 1 skipped, checked locally twice. New specs
+      # run automatically; exclude one here only if it depends on that seed.
       - name: Run (chromium)
         run: >-
           npm run test:e2e -- --project=chromium
-          tests/e2e/smoke.spec.ts tests/e2e/booking.spec.ts tests/e2e/legal.spec.ts
-          tests/e2e/users.spec.ts tests/e2e/workers.spec.ts
+          --grep-invert "sprint070726|creates an appointment and it appears in the table|deleting a worker with existing history|a client cancels from the portal"
         env:
           BASE_URL: http://localhost:3000
           API_URL: http://localhost:8080
@@ -114,6 +125,18 @@ jobs:
         if: failure()
         with: { name: playwright-report, path: frontend/playwright-report/ }
 
+  # Budgets live in frontend/.lighthouserc.json, which cannot carry comments,
+  # so the reasoning for the performance floor is kept here (from
+  # BarberShop-Front's CI).
+  #
+  # Performance is gated at 0.70, not 0.90. Once the pipeline first ran, the
+  # app measured 0.72 on / and 0.69 on /book; after Chart.js, a duplicated
+  # Tailwind stylesheet and the Sentry SDK moved off the entry chunk, CI
+  # measures 0.77 and 0.74. The rest of the gap is the JS needed to hydrate
+  # (Vue, Nuxt, router, i18n), which Lighthouse's simulated slow 4G charges as
+  # render-blocking: reaching 0.90 means not hydrating the public pages up
+  # front, an architectural change. So 0.70 is a regression floor with room
+  # for the spread between runner machines. Raise it as the scores rise.
   lighthouse:
     runs-on: ubuntu-latest
     needs: build
@@ -121,28 +144,26 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: '22', cache: 'npm', cache-dependency-path: frontend/package-lock.json }
+      - run: npm i -g npm@11.13.0
       - run: npm ci
       - run: npm run build
         env:
           NUXT_PUBLIC_API_BASE: http://localhost:8080
           NUXT_PUBLIC_GOOGLE_CLIENT_ID: ''
+      # One step, not two: `npm run preview &` in a step of its own is killed
+      # when that step ends, so a wait-on after it could never succeed.
+      #
       # No API runs in this job. The API URLs are runtime config, so point
       # them at an empty localhost port: API calls fail fast and the same way
       # every run, instead of SSR resolving a Docker hostname (`api`).
-      - run: npm run preview &
+      - name: Serve the build and run Lighthouse
+        run: |
+          npm run preview &
+          npx wait-on http://localhost:3000 --timeout 60000
+          npx lhci autorun
         env:
           NUXT_PUBLIC_API_BASE: http://localhost:8080
           NUXT_API_BASE_INTERNAL: http://localhost:8080
-      - run: npx wait-on http://localhost:3000
-      # .lighthouserc.json: performance is a warning, not an error. Lighthouse
-      # scores it on an emulated slow 4G phone, where / and /book land at
-      # ~0.6–0.7 (FCP ~4 s, LCP ~7 s) — render-blocking Google Fonts, the
-      # Google sign-in script on every page, a ~190 kB (brotli) entry chunk
-      # with Sentry, and uncompressed SSR HTML. Getting to 0.9 is front-end
-      # work, not a CI fix. Accessibility, SEO and best practices still fail
-      # the job.
-      - run: npx lhci autorun
-        env:
           LHCI_GITHUB_APP_TOKEN: ${{ secrets.LHCI_GITHUB_APP_TOKEN }}
 
   # Portfolio demo: the static SPA hosted on Cloudflare and embedded in
@@ -155,6 +176,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: '22', cache: 'npm', cache-dependency-path: frontend/package-lock.json }
+      - run: npm i -g npm@11.13.0
       - run: npm ci
       - run: npm run generate:demo
         env:

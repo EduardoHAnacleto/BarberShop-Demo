@@ -1,0 +1,15 @@
+# Local demo overlay — NOT part of the deployment. Use explicitly:
+#   docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
+#
+# Why this file exists: docker-compose.yml bakes the frontend's API base as
+# https://${DOMAIN}, but nginx/nginx.conf only has a `listen 80` (no TLS, no
+# certificate). On DOMAIN=localhost the browser would call https://localhost
+# and fail. Here we point it at http://localhost so requests reach nginx on
+# port 80, which proxies /api and /users through to the API container.
+services:
+  frontend:
+    build:
+      args:
+        NUXT_PUBLIC_API_BASE: http://localhost
+    environment:
+      - NUXT_PUBLIC_I18N_BASE_URL=http://localhost

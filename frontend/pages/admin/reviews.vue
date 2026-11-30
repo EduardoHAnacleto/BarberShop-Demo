@@ -6,7 +6,7 @@ import dayjs from 'dayjs'
 definePageMeta({ layout: 'admin', middleware: 'admin' })
 
 const reviewsStore = useReviewsStore()
-const { items, loading } = storeToRefs(reviewsStore)
+const { items, loading, error } = storeToRefs(reviewsStore)
 
 // ── Filter ─────────────────────────────────────────────────────────────────
 
@@ -31,35 +31,35 @@ function formatDate(iso: string): string {
 
 // ── Delete confirmation ─────────────────────────────────────────────────────
 
-const showDeleteDialog = ref(false)
-const deleteTarget = ref<{ id: number; workerName: string; customerName: string } | null>(null)
-
-function promptDelete(r: { id: number; workerName: string; customerName: string }): void {
-  deleteTarget.value = r
-  showDeleteDialog.value = true
+interface ReviewRow {
+  id: number
+  workerName: string
+  customerName: string
 }
 
-async function confirmDelete(): Promise<void> {
-  if (!deleteTarget.value) return
-  const ok = await reviewsStore.remove(deleteTarget.value.id)
-  if (ok) {
-    showDeleteDialog.value = false
-    deleteTarget.value = null
-  }
-}
+const {
+  isOpen: showDeleteDialog,
+  target: deleteTarget,
+  prompt: promptDelete,
+  confirm: confirmDelete,
+} = useDeleteConfirm<ReviewRow>((r) => reviewsStore.remove(r.id))
 
-let unsubscribe: (() => void) | null = null
+useRealtimePage(() => reviewsStore.subscribeRealtime())
 
 onMounted(() => {
-  reviewsStore.fetchAll()
-  unsubscribe = reviewsStore.subscribeRealtime()
+  void reviewsStore.fetchAll()
 })
-
-onUnmounted(() => unsubscribe?.())
 </script>
 
 <template>
   <div class="p-6 space-y-6">
+
+    <!--
+      Load failure, surfaced instead of falling through to the empty state.
+      Without this an API outage read as "no records", which the operator has
+      no way to distinguish from a genuinely empty table.
+    -->
+    <UiErrorState :message="error" @retry="reviewsStore.fetchAll()" />
     <!-- Page header -->
     <div class="flex items-center justify-between">
       <h1 class="font-display text-2xl text-primary">Reviews</h1>

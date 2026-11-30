@@ -18,7 +18,7 @@ function toggle(): void {
       type="button"
       class="w-8 h-8 rounded-lg flex items-center justify-center text-secondary
              hover:text-primary hover:bg-raised transition-colors"
-      :aria-label="isDark ? 'Switch to light mode' : 'Switch to dark mode'"
+      :aria-label="isDark ? $t('common.switchToLight') : $t('common.switchToDark')"
       @click="toggle"
     >
       <SidebarIcon :icon="isDark ? 'sun' : 'moon'" />
