@@ -81,6 +81,11 @@ export default defineNuxtConfig({
       { code: 'en', language: 'en', name: 'English', file: 'en.json' },
       { code: 'pt-BR', language: 'pt-BR', name: 'Português (Brasil)', file: 'pt-BR.json' },
     ],
+    // The Portfolio demo always opens in English, whatever the visitor's
+    // browser prefers: it is a New Zealand shop shown to recruiters, and
+    // detection redirected a Portuguese-speaking browser to /pt-BR. The
+    // language switch still offers PT. Regular builds keep detection.
+    ...(isDemo ? { detectBrowserLanguage: false as const } : {}),
   },
 
   // Dark/light toggle (sprint070726 §4.5). No class suffix so the module
