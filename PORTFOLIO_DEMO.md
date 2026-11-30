@@ -15,7 +15,8 @@ in [`frontend/PORTFOLIO_DEMO.md`](frontend/PORTFOLIO_DEMO.md).
 | Concern | Production | Portfolio |
 |---|---|---|
 | Database | SQL Server (`database/schema.sql`) | EF Core **InMemory**, seeded on startup |
-| Relational rules | Enforced by SQL Server | Re-created by `InMemoryIntegrityInterceptor`: FK checks, `ON DELETE CASCADE`/`NO ACTION` as in `schema.sql`, unique indexes |
+| Relational rules | Enforced by SQL Server | Re-created by `InMemoryIntegrityInterceptor`: FK checks, `ON DELETE CASCADE`/`NO ACTION` as in `schema.sql`, unique indexes — filtered ones too, so the booking key (one live booking per barber and start time) frees the slot of a cancelled booking |
+| Booking lock | `sp_getapplock` per barber calendar (`UnitOfWork.RunLockedAsync`) | An in-process lock per barber calendar (`DemoLockingUnitOfWork`): the demo is one process, so two visitors booking the same slot at once still get one booking and one "no longer available" |
 | Data lifetime | Persistent | Rebuilt every `Demo:ResetIntervalHours` (default **6 h**) and on restart |
 | Cache | Redis | Redis (tiny, no persistence) — flushed on every reset |
 | Email | SMTP when `Email:Enabled=true` | **Never sent** — logged only |
@@ -112,9 +113,10 @@ container runs elsewhere.
 
 - Point the tunnel at `http://api:8080` on the compose network; no port needs to
   be open to the internet.
-- Forwarded headers from private networks (10/8, 172.16/12, 192.168/16) are
-  trusted in Portfolio mode, so the per-IP auth rate limit sees the real
-  visitor and the request scheme is `https`.
+- The API trusts forwarded headers from private networks (10/8, 172.16/12,
+  192.168/16) and reads the whole chain (`ForwardedHeadersSetup`, every
+  environment), so behind cloudflared the per-IP auth rate limit sees the
+  real visitor and the request scheme is `https`.
 - Add the frontend's and PortfolioHub's HTTPS origins to `DEMO_CORS_ALLOWED_ORIGINS`.
 - The image targets x86 (`linux/amd64`, e.g. an EC2 t3/t3a instance):
   `.github/workflows/demo-image.yml` publishes `ghcr.io/<owner>/barbershop-demo-api`
@@ -132,15 +134,29 @@ container runs elsewhere.
 ## Keeping up with the original projects
 
 This demo started from the `main` branches of the original API and front
-repositories, with their history. To bring in later changes:
+repositories, with their history. To bring in later changes (`<branch>` is
+`main`, or whichever branch holds the work; in November 2026 both originals'
+`fix/code-review-2026-08` was merged in before reaching their `main`):
 
 ```bash
 # API (this repository shares history with the original BarberShop repo)
-git pull https://github.com/EduardoHAnacleto/BarberShop.git main
+git pull https://github.com/EduardoHAnacleto/BarberShop.git <branch>
 
 # Front (added with git subtree under frontend/)
-git subtree pull --prefix=frontend https://github.com/EduardoHAnacleto/BarberShop-Front.git main
+git subtree pull --prefix=frontend https://github.com/EduardoHAnacleto/BarberShop-Front.git <branch>
 ```
 
-Changes to auth, Swagger, forwarded headers or the booking guard can conflict
-with the Portfolio-mode code; resolve them keeping both behaviours.
+Changes to auth, Swagger, forwarded headers, the booking guard or the data
+model can conflict with the Portfolio-mode code, or need it to follow:
+
+- A new **unique index with a filter** must use a shape
+  `InMemoryIntegrityInterceptor` understands (`[Col] IN (...)`,
+  `[Col] IS NOT NULL`, joined by AND); any other shape fails the demo at
+  startup, on purpose.
+- A new **required column** needs a value in `DemoDataSeeder` (as
+  `ServicePrice` did).
+- A new **`IUnitOfWork` member** must be forwarded by `DemoLockingUnitOfWork`
+  (the build fails until it is).
+- The front's **workflow** lives at the root here (`.github/workflows/frontend-ci.yml`);
+  port changes from the original's `.github/workflows/frontend-ci.yml` by hand
+  and delete the copy `git subtree pull` leaves under `frontend/.github/`.
