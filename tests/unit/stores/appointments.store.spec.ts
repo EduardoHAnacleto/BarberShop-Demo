@@ -1,6 +1,7 @@
 // Unit tests for stores/appointments.ts.
 // Mocks useApi, useToast, and useSignalR to isolate store logic.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { NOT_A_LIST_MESSAGE } from '~/utils/expectList'
 import { setActivePinia, createPinia } from 'pinia'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
 import { AppointmentStatus } from '~/types'
@@ -88,6 +89,29 @@ beforeEach(() => {
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 describe('appointments store — fetchAll()', () => {
+  it('shows loading on the first load, not on a refetch over rows already loaded', async () => {
+    const store = useAppointmentsStore()
+
+    let resolveFirst!: (v: unknown) => void
+    mockApiAll.mockImplementationOnce(() => new Promise((r) => { resolveFirst = r }))
+    const first = store.fetchAll()
+    expect(store.loading).toBe(true)
+    resolveFirst([makeAppointment({ id: 1 })])
+    await first
+    expect(store.loading).toBe(false)
+
+    // A realtime push refetching while the table is on screen.
+    let resolveSecond!: (v: unknown) => void
+    mockApiAll.mockImplementationOnce(() => new Promise((r) => { resolveSecond = r }))
+    const second = store.fetchAll()
+    expect(store.loading).toBe(false)
+    expect(store.items).toHaveLength(1)
+    resolveSecond([makeAppointment({ id: 1 }), makeAppointment({ id: 2 })])
+    await second
+    expect(store.items).toHaveLength(2)
+    expect(store.loading).toBe(false)
+  })
+
   it('populates items and clears loading on success', async () => {
     const data = [makeAppointment({ id: 1 }), makeAppointment({ id: 2 })]
     mockApiAll.mockResolvedValueOnce(data)
@@ -109,6 +133,39 @@ describe('appointments store — fetchAll()', () => {
     expect(store.error).toBe('Network error')
     expect(store.loading).toBe(false)
     expect(store.items).toEqual([])
+  })
+
+  it('reports a 200 that is not a list as an error, keeping the rows it had', async () => {
+    // A WAF or CDN challenge page can answer 200 with HTML. Taken as data it
+    // either crashed the page or, coerced to [], emptied the table silently.
+    const rows = [makeAppointment({ id: 1 })]
+    mockApiAll.mockResolvedValueOnce(rows)
+    const store = useAppointmentsStore()
+    await store.fetchAll()
+
+    mockApiAll.mockResolvedValueOnce('<html>Checking your browser…</html>')
+    await store.fetchAll()
+
+    expect(store.error).toBe(NOT_A_LIST_MESSAGE)
+    expect(store.items).toEqual(rows)
+    expect(store.loading).toBe(false)
+  })
+
+  it('lets only the newest of two overlapping fetches write', async () => {
+    // Refetched on every hub push, so fetches overlap; the older one used to
+    // land last and overwrite the newer data.
+    let releaseOld: (rows: unknown) => void = () => {}
+    mockApiAll.mockImplementationOnce(() => new Promise((res) => { releaseOld = res }))
+    mockApiAll.mockResolvedValueOnce([makeAppointment({ id: 2 })])
+
+    const store = useAppointmentsStore()
+    const older = store.fetchAll()
+    await store.fetchAll()
+    releaseOld([makeAppointment({ id: 1 })])
+    await older
+
+    expect(store.items.map((a) => a.id)).toEqual([2])
+    expect(store.loading).toBe(false)
   })
 })
 
@@ -194,6 +251,15 @@ describe('appointments store — delayMany()', () => {
 
     expect(mockApiDelay).toHaveBeenCalledWith([3], '01:30:00')
   })
+
+  it('says so when the selected rows are gone, instead of doing nothing', async () => {
+    const store = useAppointmentsStore()
+    const ok = await store.delayMany([], 30)
+
+    expect(ok).toBe(false)
+    expect(mockApiDelay).not.toHaveBeenCalled()
+    expect(mockToastError).toHaveBeenCalledWith(expect.stringContaining('no longer in the list'))
+  })
 })
 
 describe('appointments store — cancelMany()', () => {
@@ -204,6 +270,15 @@ describe('appointments store — cancelMany()', () => {
     await store.cancelMany([1, 2])
 
     expect(mockApiCancel).toHaveBeenCalledWith([1, 2])
+  })
+
+  it('does not send an empty batch, and says why', async () => {
+    const store = useAppointmentsStore()
+    const ok = await store.cancelMany([])
+
+    expect(ok).toBe(false)
+    expect(mockApiCancel).not.toHaveBeenCalled()
+    expect(mockToastError).toHaveBeenCalledWith(expect.stringContaining('no longer in the list'))
   })
 })
 
@@ -219,20 +294,5 @@ describe('appointments store — computed filters', () => {
 
     expect(store.scheduled).toHaveLength(1)
     expect(store.scheduled[0]!.id).toBe(1)
-  })
-
-  it('todayItems returns only appointments scheduled for today', async () => {
-    const todayIso = new Date().toISOString()
-    const futureIso = new Date(Date.now() + 86_400_000 * 2).toISOString()
-    mockApiAll.mockResolvedValueOnce([
-      makeAppointment({ id: 1, scheduledFor: todayIso }),
-      makeAppointment({ id: 2, scheduledFor: futureIso }),
-    ])
-
-    const store = useAppointmentsStore()
-    await store.fetchAll()
-
-    expect(store.todayItems).toHaveLength(1)
-    expect(store.todayItems[0]!.id).toBe(1)
   })
 })

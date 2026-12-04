@@ -66,8 +66,62 @@ describe('IsOpenBanner', () => {
     const { default: IsOpenBanner } = await import('~/components/schedule/IsOpenBanner.vue')
     const wrapper = mount(IsOpenBanner)
 
-    // Before flushPromises: isOpen is still null → skeleton renders.
+    // Before flushPromises: the status is still 'loading' → skeleton renders.
     expect(wrapper.find('.skeleton').exists()).toBe(true)
+  })
+
+  it('stops the skeleton and shows no verdict when the first check fails', async () => {
+    // The bug: the error was swallowed and the status stayed "not loaded yet",
+    // so the skeleton spun forever.
+    mockIsOpen.mockRejectedValue(new Error('API down'))
+
+    const { default: IsOpenBanner } = await import('~/components/schedule/IsOpenBanner.vue')
+    const wrapper = mount(IsOpenBanner)
+    await flushPromises()
+
+    expect(wrapper.find('.skeleton').exists()).toBe(false)
+    // An outage is neither open nor closed.
+    expect(wrapper.text()).not.toContain('Closed')
+    expect(wrapper.text()).not.toContain('Open Now')
+  })
+
+  it('drops a previous answer when a later check fails, and recovers on the next', async () => {
+    vi.useFakeTimers()
+    try {
+      mockIsOpen.mockResolvedValueOnce({ isOpen: true })
+        .mockRejectedValueOnce(new Error('API down'))
+        .mockResolvedValueOnce({ isOpen: false })
+
+      const { default: IsOpenBanner } = await import('~/components/schedule/IsOpenBanner.vue')
+      const wrapper = mount(IsOpenBanner)
+      await flushPromises()
+      expect(wrapper.text()).toContain('Open Now')
+
+      // Next poll fails: "Open Now" may no longer be true, so it goes.
+      await vi.advanceTimersByTimeAsync(5 * 60 * 1_000)
+      expect(wrapper.text()).not.toContain('Open Now')
+      expect(wrapper.text()).not.toContain('Closed')
+
+      // And the poll after that answers again.
+      await vi.advanceTimersByTimeAsync(5 * 60 * 1_000)
+      expect(wrapper.text()).toContain('Closed')
+
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("keeps the open/closed answer when only today's hours fail to load", async () => {
+    mockIsOpen.mockResolvedValue({ isOpen: true })
+    mockGetByDay.mockRejectedValue(new Error('API down'))
+
+    const { default: IsOpenBanner } = await import('~/components/schedule/IsOpenBanner.vue')
+    const wrapper = mount(IsOpenBanner)
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Open Now')
+    expect(wrapper.text()).not.toContain('Closes at')
   })
 
   it('clears the interval on unmount', async () => {

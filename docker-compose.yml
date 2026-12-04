@@ -13,7 +13,7 @@ services:
     image: mcr.microsoft.com/mssql/server:2022-latest
     container_name: barbershop-sqlserver
     environment:
-      SA_PASSWORD: "${SA_PASSWORD:-BarberShop@2024}"
+      SA_PASSWORD: "${SA_PASSWORD:?SA_PASSWORD is required - copy .env.example to .env and set it}"
       ACCEPT_EULA: "Y"
       MSSQL_PID: "Express"
     volumes:
@@ -28,7 +28,7 @@ services:
           "/opt/mssql-tools18/bin/sqlcmd",
           "-S", "localhost",
           "-U", "sa",
-          "-P", "${SA_PASSWORD:-BarberShop@2024}",
+          "-P", "${SA_PASSWORD:?SA_PASSWORD is required - copy .env.example to .env and set it}",
           "-Q", "SELECT 1",
           "-C"
         ]
@@ -46,22 +46,27 @@ services:
       sqlserver:
         condition: service_healthy
     environment:
-      SA_PASSWORD: "${SA_PASSWORD:-BarberShop@2024}"
+      SA_PASSWORD: "${SA_PASSWORD:?SA_PASSWORD is required - copy .env.example to .env and set it}"
     entrypoint: /bin/bash
+    # set -e and sqlcmd -b together make any SQL error fail this container,
+    # and with it the API, which waits for it to complete successfully.
+    # Without them sqlcmd exits 0 after an error: a failed unique index went
+    # unnoticed and the API started with no double-booking guard.
     command:
       - -c
       - |
-        /opt/mssql-tools18/bin/sqlcmd -S sqlserver -U sa -P "${SA_PASSWORD:-BarberShop@2024}" -C -l 30 -Q "
+        set -e
+        /opt/mssql-tools18/bin/sqlcmd -S sqlserver -U sa -P "${SA_PASSWORD:?SA_PASSWORD is required - copy .env.example to .env and set it}" -C -b -l 30 -Q "
           IF NOT EXISTS (SELECT name FROM sys.databases WHERE name = 'barbershop')
             CREATE DATABASE barbershop;
         "
-        /opt/mssql-tools18/bin/sqlcmd -S sqlserver -U sa -P "${SA_PASSWORD:-BarberShop@2024}" -d barbershop -C -l 30 -Q "
+        /opt/mssql-tools18/bin/sqlcmd -S sqlserver -U sa -P "${SA_PASSWORD:?SA_PASSWORD is required - copy .env.example to .env and set it}" -d barbershop -C -b -l 30 -Q "
           IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[Services]') AND type = 'U')
           BEGIN CREATE TABLE [dbo].[Services] ([ServiceId] INT NOT NULL IDENTITY(1,1), [ServiceName] NVARCHAR(100) NOT NULL, [ServiceDescription] NVARCHAR(500) NOT NULL DEFAULT '', [ServiceDuration] INT NOT NULL, [ServicePrice] DECIMAL(10,2) NOT NULL, [CreatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE(), [LastUpdatedAt] DATETIME2 NULL, CONSTRAINT [PK_Services] PRIMARY KEY ([ServiceId])); END
           IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[Customers]') AND type = 'U')
           BEGIN CREATE TABLE [dbo].[Customers] ([CustomerId] INT NOT NULL IDENTITY(1,1), [CustomerName] NVARCHAR(100) NOT NULL, [CustomerDateOfBirth] DATETIME2 NULL, [CustomerEmail] NVARCHAR(200) NOT NULL DEFAULT '', [CustomerPhoneNumber] NVARCHAR(20) NOT NULL DEFAULT '', [CreatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE(), [LastUpdatedAt] DATETIME2 NULL, CONSTRAINT [PK_Customers] PRIMARY KEY ([CustomerId])); END
           IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[Workers]') AND type = 'U')
-          BEGIN CREATE TABLE [dbo].[Workers] ([WorkerId] INT NOT NULL IDENTITY(1,1), [WorkerName] NVARCHAR(100) NOT NULL, [WorkerDateOfBirth] DATETIME2 NOT NULL, [WorkerAddress] NVARCHAR(200) NOT NULL DEFAULT '', [WorkerPosition] NVARCHAR(100) NOT NULL DEFAULT '', [WorkerPhoneNumber] NVARCHAR(20) NOT NULL DEFAULT '', [WorkerWagePerHour] DECIMAL(10,2) NOT NULL, [Email] NVARCHAR(200) NOT NULL DEFAULT '', [CreatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE(), [LastUpdatedAt] DATETIME2 NULL, CONSTRAINT [PK_Workers] PRIMARY KEY ([WorkerId])); END
+          BEGIN CREATE TABLE [dbo].[Workers] ([WorkerId] INT NOT NULL IDENTITY(1,1), [WorkerName] NVARCHAR(100) NOT NULL, [WorkerDateOfBirth] DATETIME2 NULL, [WorkerAddress] NVARCHAR(200) NOT NULL DEFAULT '', [WorkerPosition] NVARCHAR(100) NOT NULL DEFAULT '', [WorkerPhoneNumber] NVARCHAR(20) NOT NULL DEFAULT '', [WorkerWagePerHour] DECIMAL(10,2) NOT NULL, [Email] NVARCHAR(200) NOT NULL DEFAULT '', [CreatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE(), [LastUpdatedAt] DATETIME2 NULL, CONSTRAINT [PK_Workers] PRIMARY KEY ([WorkerId])); END
           IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[WorkersService]') AND type = 'U')
           BEGIN CREATE TABLE [dbo].[WorkersService] ([ProvidedServicesId] INT NOT NULL, [WorkerId] INT NOT NULL, CONSTRAINT [PK_WorkersService] PRIMARY KEY ([ProvidedServicesId], [WorkerId]), CONSTRAINT [FK_WorkersService_Services] FOREIGN KEY ([ProvidedServicesId]) REFERENCES [dbo].[Services] ([ServiceId]), CONSTRAINT [FK_WorkersService_Workers] FOREIGN KEY ([WorkerId]) REFERENCES [dbo].[Workers] ([WorkerId])); END
           IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[Users]') AND type = 'U')
@@ -73,7 +78,7 @@ services:
           IF COL_LENGTH('dbo.Users', 'UserPasswordResetTokenExpiresAt') IS NULL
           BEGIN ALTER TABLE [dbo].[Users] ADD [UserPasswordResetTokenExpiresAt] DATETIME2 NULL; END
           IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[Appointments]') AND type = 'U')
-          BEGIN CREATE TABLE [dbo].[Appointments] ([AppointmentId] INT NOT NULL IDENTITY(1,1), [AppointmentWorkerId] INT NOT NULL, [AppointmentCustomerId] INT NOT NULL, [AppointmentServiceId] INT NOT NULL, [AppointmentScheduledFor] DATETIME2 NOT NULL, [AppointmentStatus] INT NOT NULL DEFAULT 0, [AppointmentCompletedAt] DATETIME2 NULL, [AppointmentExtraDetails] NVARCHAR(500) NOT NULL DEFAULT '', [CreatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE(), [LastUpdatedAt] DATETIME2 NULL, [AppointmentRecurrenceId] UNIQUEIDENTIFIER NULL, [AppointmentReminder24hSentAt] DATETIME2 NULL, [AppointmentReminder1hSentAt] DATETIME2 NULL, CONSTRAINT [PK_Appointments] PRIMARY KEY ([AppointmentId]), CONSTRAINT [FK_Appointments_Workers] FOREIGN KEY ([AppointmentWorkerId]) REFERENCES [dbo].[Workers] ([WorkerId]), CONSTRAINT [FK_Appointments_Customers] FOREIGN KEY ([AppointmentCustomerId]) REFERENCES [dbo].[Customers] ([CustomerId]), CONSTRAINT [FK_Appointments_Services] FOREIGN KEY ([AppointmentServiceId]) REFERENCES [dbo].[Services] ([ServiceId])); END
+          BEGIN CREATE TABLE [dbo].[Appointments] ([AppointmentId] INT NOT NULL IDENTITY(1,1), [AppointmentWorkerId] INT NOT NULL, [AppointmentCustomerId] INT NOT NULL, [AppointmentServiceId] INT NOT NULL, [AppointmentScheduledFor] DATETIME2 NOT NULL, [AppointmentServicePrice] DECIMAL(10,2) NOT NULL DEFAULT 0, [AppointmentStatus] INT NOT NULL DEFAULT 0, [AppointmentCompletedAt] DATETIME2 NULL, [AppointmentExtraDetails] NVARCHAR(500) NOT NULL DEFAULT '', [CreatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE(), [LastUpdatedAt] DATETIME2 NULL, [AppointmentRecurrenceId] UNIQUEIDENTIFIER NULL, [AppointmentReminder24hSentAt] DATETIME2 NULL, [AppointmentReminder1hSentAt] DATETIME2 NULL, CONSTRAINT [PK_Appointments] PRIMARY KEY ([AppointmentId]), CONSTRAINT [FK_Appointments_Workers] FOREIGN KEY ([AppointmentWorkerId]) REFERENCES [dbo].[Workers] ([WorkerId]), CONSTRAINT [FK_Appointments_Customers] FOREIGN KEY ([AppointmentCustomerId]) REFERENCES [dbo].[Customers] ([CustomerId]), CONSTRAINT [FK_Appointments_Services] FOREIGN KEY ([AppointmentServiceId]) REFERENCES [dbo].[Services] ([ServiceId])); END
           IF COL_LENGTH('dbo.Appointments', 'AppointmentRecurrenceId') IS NULL
           BEGIN ALTER TABLE [dbo].[Appointments] ADD [AppointmentRecurrenceId] UNIQUEIDENTIFIER NULL; END
           IF COL_LENGTH('dbo.Appointments', 'AppointmentReminder24hSentAt') IS NULL
@@ -92,8 +97,44 @@ services:
           BEGIN CREATE TABLE [dbo].[WorkingHours] ([Id] INT NOT NULL IDENTITY(1,1), [HolidayClosedFrom] DATETIME2 NOT NULL, [HolidayClosedUntil] DATETIME2 NULL, [HolidayReason] NVARCHAR(200) NOT NULL DEFAULT '', [ClosureType] INT NOT NULL DEFAULT 0, CONSTRAINT [PK_WorkingHours] PRIMARY KEY ([Id])); END
           IF NOT EXISTS (SELECT 1 FROM [dbo].[BusinessSchedules])
           BEGIN INSERT INTO [dbo].[BusinessSchedules] ([DayOfWeek],[IsOpen],[OpenTime],[CloseTime],[BreakStart],[BreakEnd]) VALUES (0,0,NULL,NULL,NULL,NULL),(1,1,'09:00','18:00','12:00','13:00'),(2,1,'09:00','18:00','12:00','13:00'),(3,1,'09:00','18:00','12:00','13:00'),(4,1,'09:00','18:00','12:00','13:00'),(5,1,'09:00','18:00','12:00','13:00'),(6,1,'10:30','16:00',NULL,NULL); END
+          -- The price charged, stored on the booking. Revenue used to be
+          -- summed from the service's price as it is today, so a price
+          -- change rewrote past reported revenue. Mirrors
+          -- database/schema.sql, including why the UPDATE goes through
+          -- EXEC: a batch compiles as a unit, and an UPDATE naming the
+          -- column the ALTER above it adds fails on an invalid column name.
+          IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID(N'[dbo].[Appointments]') AND name = 'AppointmentServicePrice')
+          BEGIN
+          ALTER TABLE [dbo].[Appointments] ADD [AppointmentServicePrice] DECIMAL(10,2) NOT NULL CONSTRAINT [DF_Appointments_ServicePrice] DEFAULT (0);
+          EXEC('UPDATE a SET a.[AppointmentServicePrice] = s.[ServicePrice] FROM [dbo].[Appointments] a INNER JOIN [dbo].[Services] s ON s.[ServiceId] = a.[AppointmentServiceId];');
+          END
+          -- A date of birth never given is NULL, not 0001-01-01: Customer
+          -- defaulted to DateTime.MinValue and the worker column could not
+          -- hold NULL, so both were listed as born in year 1. Mirrors
+          -- database/schema.sql. Safe to run again.
+          IF EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID(N'[dbo].[Workers]') AND name = 'WorkerDateOfBirth' AND is_nullable = 0)
+          BEGIN ALTER TABLE [dbo].[Workers] ALTER COLUMN [WorkerDateOfBirth] DATETIME2 NULL; END
+          EXEC('UPDATE [dbo].[Workers] SET [WorkerDateOfBirth] = NULL WHERE [WorkerDateOfBirth] = ''0001-01-01''; UPDATE [dbo].[Customers] SET [CustomerDateOfBirth] = NULL WHERE [CustomerDateOfBirth] = ''0001-01-01'';');
+          -- One active booking per worker per start time. The service
+          -- checks whether the slot is free and then inserts, so two
+          -- simultaneous requests both read free before either writes;
+          -- only a key can stop that. Filtered to live statuses so a
+          -- cancelled booking releases the slot, and QUOTED_IDENTIFIER
+          -- must be ON or a filtered index is rejected. Rationale and
+          -- quoting notes live in database/schema.sql: this script is
+          -- passed inside a double-quoted -Q argument, so a double
+          -- quote anywhere here ends it and sqlcmd misreads the rest.
+          SET QUOTED_IDENTIFIER ON;
+          -- Duplicates the old race already wrote would make the CREATE
+          -- fail. Stop loudly, naming the problem, rather than start the
+          -- API without the guard; bookings are not cancelled for anyone.
+          IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'UX_Appointments_Worker_ScheduledFor_Active')
+            AND EXISTS (SELECT 1 FROM [dbo].[Appointments] WHERE [AppointmentStatus] IN (0,1) GROUP BY [AppointmentWorkerId],[AppointmentScheduledFor] HAVING COUNT(*) > 1)
+          RAISERROR('Active appointments share a worker and start time, so the double-booking index cannot be created. Cancel all but one of each pair and restart. See database/schema.sql.', 16, 1);
+          IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'UX_Appointments_Worker_ScheduledFor_Active')
+          CREATE UNIQUE INDEX [UX_Appointments_Worker_ScheduledFor_Active] ON [dbo].[Appointments] ([AppointmentWorkerId],[AppointmentScheduledFor]) WHERE [AppointmentStatus] IN (0,1);
           IF NOT EXISTS (SELECT 1 FROM [dbo].[Users] WHERE [UserEmail] = 'admin@barbershop.com')
-          BEGIN INSERT INTO [dbo].[Users] ([UserEmail],[UserPasswordHash],[UserRole],[UserIsActive],[UserCreatedAt],[UserFailedLoginAttempts]) VALUES ('admin@barbershop.com','\$2a\$\$11\$\$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2uheWG/igi.',3,1,GETUTCDATE(),0); END
+          BEGIN INSERT INTO [dbo].[Users] ([UserEmail],[UserPasswordHash],[UserRole],[UserIsActive],[UserCreatedAt],[UserFailedLoginAttempts]) VALUES ('admin@barbershop.com','\$2a\$11\$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2uheWG/igi.',3,1,GETUTCDATE(),0); END
         "
     restart: "no"
 
@@ -117,12 +158,20 @@ services:
     environment:
       - ASPNETCORE_ENVIRONMENT=Production
       - ASPNETCORE_URLS=http://+:8080
-      - ConnectionStrings__DefaultConnection=Server=sqlserver;Database=barbershop;User Id=sa;Password=${SA_PASSWORD:-BarberShop@2024};TrustServerCertificate=True;
+      - ConnectionStrings__DefaultConnection=Server=sqlserver;Database=barbershop;User Id=sa;Password=${SA_PASSWORD:?SA_PASSWORD is required - copy .env.example to .env and set it};TrustServerCertificate=True;
       - ConnectionStrings__Redis=redis:6379
-      - Jwt__Key=${JWT_KEY:-BarberShopSuperSecretKeyForProduction32Chars12}
+      - Jwt__Key=${JWT_KEY:?JWT_KEY is required - copy .env.example to .env and set a 32+ char random value}
       - Jwt__Issuer=BarberShop.API
       - Jwt__Audience=BarberShop.Client
       - Jwt__ExpiresInMinutes=60
+      # Shop wall-clock time zone. Appointment datetimes are stored naive (no
+      # offset) in the shop's own zone, so every "is this slot in the past"
+      # comparison goes through IShopClock. Without this the container falls
+      # back to TimeZoneInfo.Local, which in Docker is UTC — the same-day lead
+      # time is then computed hours away from real shop time and the booking
+      # grid offers slots that have already passed. Must match the shop's
+      # physical location (IANA id; tzdata ships in the aspnet image).
+      - Shop__TimeZone=${SHOP_TIMEZONE:-Pacific/Auckland}
     depends_on:
       sqlserver:
         condition: service_healthy
@@ -163,6 +212,15 @@ services:
       # Runtime overrides — name and SEO base URL can change without a rebuild.
       - NUXT_PUBLIC_SHOP_NAME=${SHOP_NAME:-BarberShop}
       - NUXT_PUBLIC_I18N_BASE_URL=${I18N_BASE_URL:-http://localhost}
+      # Error reporting. Empty disables Sentry; setting it takes effect on
+      # restart, no rebuild needed (it is runtimeConfig.public, not a build arg).
+      - NUXT_PUBLIC_SENTRY_DSN=${SENTRY_DSN:-}
+      # The shop's clock, for the browser as well: what "today" is, the open
+      # and closed banner, calendar links. The API gets the same zone as
+      # Shop__TimeZone. Before this only the API did, and the frontend kept
+      # nuxt.config's Auckland default whatever the instance was set to, so a
+      # Sao Paulo shop showed "Closed" during its opening hours.
+      - NUXT_PUBLIC_SHOP_TIME_ZONE=${SHOP_TIMEZONE:-Pacific/Auckland}
     depends_on:
       api:
         condition: service_healthy
@@ -181,7 +239,18 @@ services:
       - "80:80"
       - "443:443"
     volumes:
+      # Three files now, not one: the listener (nginx.conf), the shared body it
+      # includes (app.conf, used by the plain-HTTP listener and by the optional
+      # origin-TLS one so they cannot drift), and the Cloudflare real-IP block.
+      #
+      # nginx/tls is a directory mount so an origin certificate and the
+      # listener that uses it can be dropped in and nginx restarted, with
+      # nothing rebuilt. nginx.conf includes it as a glob, so an empty
+      # directory is not an error.
       - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./nginx/app.conf:/etc/nginx/app.conf:ro
+      - ./nginx/cloudflare-realip.conf:/etc/nginx/cloudflare-realip.conf:ro
+      - ./nginx/tls:/etc/nginx/tls:ro
     depends_on:
       - frontend
       - api
@@ -205,7 +274,7 @@ services:
       sqlserver:
         condition: service_healthy
     environment:
-      SA_PASSWORD: "${SA_PASSWORD:-BarberShop@2024}"
+      SA_PASSWORD: "${SA_PASSWORD:?SA_PASSWORD is required - copy .env.example to .env and set it}"
       BACKUP_INTERVAL_MINUTES: "${BACKUP_INTERVAL_MINUTES:-1440}"
       BACKUP_RETENTION: "${BACKUP_RETENTION:-14}"
     volumes:

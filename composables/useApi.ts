@@ -12,6 +12,7 @@ import type {
   AppointmentStatus,
   Worker,
   Customer,
+  CreatedCustomer,
   Service,
   User,
   UserRequest,
@@ -29,6 +30,7 @@ import type {
   WaitlistEntry,
   WaitlistRequest,
 } from '~/types'
+import { readTokenCookie } from '~/composables/authState'
 
 // Module-level singleton — client-side only (see useApi() below). A Nitro
 // server process handles many concurrent requests from different users in
@@ -36,8 +38,14 @@ import type {
 // requests; a browser tab has exactly one user, so caching here is safe.
 let _clientAxios: AxiosInstance | null = null
 
+// True while a 401-triggered redirect is already on its way, so a burst of
+// parallel failures produces one navigation instead of one per request.
+let _redirectingToLogin = false
+
 // Creates an Axios instance using runtime config and wires both interceptors.
-function createAxiosInstance(baseURL: string): AxiosInstance {
+// `serverToken` is only supplied on the server, where the cookie has to be
+// captured in a real Nuxt context before the interceptor runs.
+function createAxiosInstance(baseURL: string, serverToken?: string | null): AxiosInstance {
   const instance = axios.create({
     baseURL,
     timeout: 15_000,
@@ -47,7 +55,7 @@ function createAxiosInstance(baseURL: string): AxiosInstance {
   instance.interceptors.request.use((config) => {
     // Reading the cookie on every request so token refresh / logout works
     // without recreating the Axios instance.
-    const token = useCookie('bs_token').value
+    const token = import.meta.server ? serverToken : readTokenCookie()
     if (token) {
       config.headers.Authorization = `Bearer ${token}`
     }
@@ -59,11 +67,43 @@ function createAxiosInstance(baseURL: string): AxiosInstance {
     // Pass successful responses through unchanged.
     (response) => response,
     (error) => {
-      if (error.response?.status === 401) {
-        // Clear the stale token and redirect to login on any 401.
-        useCookie('bs_token').value = null
-        navigateTo('/login')
+      // Server-side: no cookie to clear and no router to navigate. Let the
+      // caller deal with it rather than reaching for client-only composables
+      // from a microtask, where the Nuxt instance is unavailable.
+      if (error.response?.status !== 401 || !import.meta.client) {
+        return Promise.reject(error)
       }
+
+      // Only tear down the session if the token that failed is still the
+      // current one. A request in flight when the user signed out — or when a
+      // second person signed in on a shared device — comes back 401 carrying
+      // the *old* token, and clearing unconditionally wiped the freshly issued
+      // one, bouncing the new user straight back to the login screen.
+      const sentWith = String(error.config?.headers?.Authorization ?? '').replace('Bearer ', '')
+      const current = readTokenCookie()
+      if (!sentWith || sentWith !== current) {
+        return Promise.reject(error)
+      }
+
+      // The cookie and the in-memory state together: clearing only the cookie
+      // left the app believing it was signed in. See clearAuthState.
+      useCookie('bs_token').value = null
+      clearAuthState()
+
+      if (!_redirectingToLogin) {
+        _redirectingToLogin = true
+        // Preserve where the user was, the same way middleware/auth.ts does —
+        // this handler used to drop it, so an expired session on
+        // /admin/reviews came back to a generic /admin after signing in again.
+        const target = useRoute().fullPath
+        const redirect = target && target !== '/login'
+          ? `/login?redirect=${encodeURIComponent(target)}`
+          : '/login'
+        Promise.resolve(navigateTo(redirect)).finally(() => {
+          _redirectingToLogin = false
+        })
+      }
+
       // Re-throw so calling code can handle non-auth errors itself.
       return Promise.reject(error)
     },
@@ -82,7 +122,16 @@ export function useApi() {
     // SSR data fetching: a relative apiBase (the client-side default, proxied
     // through nginx) can't be resolved without a browser location, so use the
     // internal Docker service URL instead. Never cached across requests.
-    ax = createAxiosInstance(config.apiBaseInternal || (config.public.apiBase as string))
+    //
+    // The token is read here, in the composable body where a Nuxt instance is
+    // guaranteed, and captured for the interceptor. Calling useCookie() from
+    // inside the interceptor would run it in a microtask, where useNuxtApp()
+    // throws "nuxt instance unavailable" — an error that would only surface
+    // the first time someone added a server-rendered API call.
+    ax = createAxiosInstance(
+      config.apiBaseInternal || (config.public.apiBase as string),
+      useCookie<string | null>('bs_token').value,
+    )
   } else {
     if (!_clientAxios) {
       _clientAxios = createAxiosInstance(config.public.apiBase as string)
@@ -209,7 +258,8 @@ export function useApi() {
       updateMe: (body: Partial<Customer>) => put<Customer>('/api/customers/me', body),
       // Completed-visit progress toward the next configurable reward.
       myLoyalty: () => get<LoyaltyStatus>('/api/customers/me/loyalty'),
-      create: (body: Partial<Customer>) => post<Customer>('/api/customers', body),
+      // Answers with a bookingToken alongside the record; see CreatedCustomer.
+      create: (body: Partial<Customer>) => post<CreatedCustomer>('/api/customers', body),
       update: (id: number, body: Partial<Customer>) =>
         put<Customer>(`/api/customers/${id}`, body),
       delete: (id: number) => del<null>(`/api/customers/${id}`),

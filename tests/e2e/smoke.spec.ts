@@ -1,7 +1,7 @@
 // Smoke tests — verify the production stack is up and reachable.
 // Run after every deploy; must complete in under 2 minutes.
 // Requires env: API_URL, ADMIN_EMAIL, ADMIN_PASSWORD (or falls back to defaults).
-import { test, expect } from '@playwright/test'
+import { test, expect } from './fixtures'
 
 const API_URL = process.env.API_URL ?? 'http://localhost:8080'
 const ADMIN_EMAIL = process.env.ADMIN_EMAIL ?? 'admin@barbershop.com'

@@ -9,7 +9,7 @@ definePageMeta({ layout: 'admin', middleware: 'admin' })
 // ── Stores ─────────────────────────────────────────────────────────────────
 
 const servicesStore = useServicesStore()
-const { items, loading } = storeToRefs(servicesStore)
+const { items, loading, error } = storeToRefs(servicesStore)
 
 // ── Filter ─────────────────────────────────────────────────────────────────
 
@@ -25,110 +25,85 @@ const filtered = computed(() => {
   )
 })
 
-// ── Sort state ─────────────────────────────────────────────────────────────
+// ── Sort + pagination ──────────────────────────────────────────────────────
 
 type ServiceSortKey = 'name' | 'duration' | 'price'
 
-const sortKey = ref<ServiceSortKey>('name')
-const sortDir = ref<'asc' | 'desc'>('asc')
-
-function toggleSort(key: ServiceSortKey): void {
-  if (sortKey.value === key) sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc'
-  else { sortKey.value = key; sortDir.value = 'asc' }
-}
-
-const sorted = computed(() => {
-  const d = sortDir.value === 'asc' ? 1 : -1
-  return [...filtered.value].sort((a, b) => {
-    switch (sortKey.value) {
-      case 'name':     return d * a.name.localeCompare(b.name)
-      case 'duration': return d * (a.duration - b.duration)
-      case 'price':    return d * (a.price - b.price)
-      default:         return 0
-    }
+const { sortKey, sortDir, toggleSort, sorted, paginated, loadMore } =
+  useSortableList<Service, ServiceSortKey>(filtered, {
+    resetOn: [searchQuery],
+    defaultKey: 'name',
+    pageSize: 20,
+    comparators: {
+      name: (a, b, d) => d * a.name.localeCompare(b.name),
+      duration: (a, b, d) => d * (a.duration - b.duration),
+      price: (a, b, d) => d * (a.price - b.price),
+    },
   })
-})
-
-// ── Pagination ─────────────────────────────────────────────────────────────
-
-const pageSize = ref(20)
-
-// Reset to first page whenever filter or sort changes.
-watch([searchQuery, sortKey, sortDir], () => { pageSize.value = 20 })
-
-const paginated = computed(() => sorted.value.slice(0, pageSize.value))
-
-function loadMore(): void { pageSize.value += 20 }
 
 // ── Create / Edit modal ────────────────────────────────────────────────────
 
-const showModal = ref(false)
-const editing = ref<Service | null>(null)
+interface ServiceForm {
+  name: string
+  description: string
+  duration: number
+  price: number
+}
 
-const form = reactive({
+const blankService = (): ServiceForm => ({
   name: '',
   description: '',
   duration: 0,
   price: 0,
 })
 
-const saving = ref(false)
+const {
+  isOpen: showModal,
+  editing,
+  form,
+  saving,
+  openCreate,
+  openEdit,
+  submit,
+} = useCrudModal<Service, ServiceForm>({
+  blank: blankService,
+  toForm: (s) => ({
+    name: s.name,
+    description: s.description,
+    duration: s.duration,
+    price: s.price,
+  }),
+  persist: (row, draft) =>
+    row
+      ? servicesStore.update(row.id, { ...draft })
+      : servicesStore.create({ ...draft }),
+  onSaved: () => servicesStore.fetchAll(),
+})
 
 // Client-side validation: name ≥ 3 chars, duration > 0, price > 0.
 const formValid = computed(
   () => form.name.trim().length >= 3 && form.duration > 0 && form.price > 0,
 )
 
-function openCreate(): void {
-  editing.value = null
-  Object.assign(form, { name: '', description: '', duration: 0, price: 0 })
-  showModal.value = true
-}
-
-function openEdit(s: Service): void {
-  editing.value = s
-  Object.assign(form, {
-    name: s.name,
-    description: s.description,
-    duration: s.duration,
-    price: s.price,
-  })
-  showModal.value = true
-}
-
+// The Save button is disabled while invalid, but the form can still be
+// submitted with Enter, so the guard stays here rather than on the button.
 async function saveService(): Promise<void> {
   if (!formValid.value) return
-  saving.value = true
-  const body: Partial<Service> = { ...form }
-  const ok = editing.value
-    ? await servicesStore.update(editing.value.id, body)
-    : await servicesStore.create(body)
-  saving.value = false
-  if (ok) {
-    showModal.value = false
-    await servicesStore.fetchAll()
-  }
+  await submit()
 }
 
 // ── Delete confirmation ─────────────────────────────────────────────────────
 
-const showDeleteDialog = ref(false)
-const deleteTarget = ref<Service | null>(null)
-
-function promptDelete(s: Service): void {
-  deleteTarget.value = s
-  showDeleteDialog.value = true
-}
-
-async function confirmDelete(): Promise<void> {
-  if (!deleteTarget.value) return
-  const ok = await servicesStore.remove(deleteTarget.value.id)
-  if (ok) {
-    showDeleteDialog.value = false
-    deleteTarget.value = null
-    await servicesStore.fetchAll()
-  }
-}
+const {
+  isOpen: showDeleteDialog,
+  target: deleteTarget,
+  prompt: promptDelete,
+  confirm: confirmDelete,
+} = useDeleteConfirm<Service>(async (s) => {
+  const ok = await servicesStore.remove(s.id)
+  if (ok) await servicesStore.fetchAll()
+  return ok
+})
 
 // Truncates a string to N characters, appending an ellipsis when cut.
 function truncate(text: string, max: number): string {
@@ -138,20 +113,22 @@ function truncate(text: string, max: number): string {
 
 // ── Lifecycle ───────────────────────────────────────────────────────────────
 
-let unsubscribe: (() => void) | null = null
+useRealtimePage(() => servicesStore.subscribeRealtime())
 
-onMounted(async () => {
-  await servicesStore.fetchAll()
-  unsubscribe = servicesStore.subscribeRealtime()
-})
-
-onUnmounted(() => {
-  unsubscribe?.()
+onMounted(() => {
+  void servicesStore.fetchAll()
 })
 </script>
 
 <template>
   <div class="p-6 space-y-6">
+
+    <!--
+      Load failure, surfaced instead of falling through to the empty state.
+      Without this an API outage read as "no records", which the operator has
+      no way to distinguish from a genuinely empty table.
+    -->
+    <UiErrorState :message="error" @retry="servicesStore.fetchAll()" />
     <!-- Page header -->
     <div class="flex items-center justify-between">
       <h1 class="font-display text-2xl text-primary">Services</h1>

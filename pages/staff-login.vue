@@ -1,9 +1,11 @@
 <script setup lang="ts">
 // Staff entry point: user selects Worker or Admin role, then signs in.
 // Workers are redirected to /worker; admins to /admin after a successful login.
+import { safeRedirect } from '~/utils/validation'
 definePageMeta({ layout: 'default' })
 
 const { login, isLoggedIn, isAdmin } = useAuth()
+
 const route = useRoute()
 // White-label logo monogram (sprint12072026license §4).
 const { monogram } = useShopIdentity()
@@ -30,7 +32,7 @@ const rememberMe = ref(false)
 watchEffect(() => {
   if (!isLoggedIn.value) return
   const fallback = isAdmin.value ? '/admin' : '/worker'
-  navigateTo((route.query.redirect as string) || fallback)
+  navigateTo(safeRedirect(route.query.redirect, fallback))
 })
 
 // Submits the login form and navigates on success.
@@ -40,7 +42,11 @@ async function handleLogin(): Promise<void> {
   const success = await login(form.email, form.password, rememberMe.value)
   loading.value = false
   if (success) {
-    await navigateTo(isAdmin.value ? '/admin' : '/worker')
+    // Honour ?redirect= the way the watchEffect above and login.vue already do.
+    // Dropping it sent a barber following a deep link (/worker?date=...) to a
+    // generic portal, and an admin following a link to a specific record to the
+    // dashboard, with the thing they were trying to reach lost.
+    await navigateTo(safeRedirect(route.query.redirect, isAdmin.value ? '/admin' : '/worker'))
   }
 }
 </script>
@@ -187,7 +193,7 @@ async function handleLogin(): Promise<void> {
       <!-- Back to client login. -->
       <p class="text-center text-sm text-muted mt-6">
         {{ $t('staffLogin.lookingForClientArea') }}
-        <NuxtLink to="/login" class="text-gold-400 hover:underline ml-1">{{ $t('staffLogin.signInHere') }}</NuxtLink>
+        <NuxtLink to="/login" class="text-gold-400 underline ml-1">{{ $t('staffLogin.signInHere') }}</NuxtLink>
       </p>
     </div>
   </div>

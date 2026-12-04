@@ -1,15 +1,14 @@
 // E2E tests for the authentication flow.
-// Precondition: API running at http://localhost:8080 with seed user
-//   admin@barbershop.com / Admin@123
+// Precondition: API running at http://localhost:8080 with the seeded admin.
 //
-// WARNING: The lockout test (last describe block) makes 5 failed login attempts
-// against the admin account, which may lock it for the default lockout window.
-// Run it in an isolated or resettable environment if possible.
-import { test, expect } from '@playwright/test'
+// The lockout test used to burn five failed logins against that shared admin
+// and leave it locked for every spec that ran afterwards — the single largest
+// source of cascading failures in this suite. It now locks a throwaway account
+// it creates and deletes itself.
+import { test, expect, seedSession, ADMIN, fillCredentials } from './fixtures'
 
-// Credentials from the API seed data.
-const ADMIN_EMAIL = 'admin@barbershop.com'
-const ADMIN_PASSWORD = 'Admin@123'
+const ADMIN_EMAIL = ADMIN.email
+const ADMIN_PASSWORD = ADMIN.password
 
 // ── Shared helper ─────────────────────────────────────────────────────────────
 
@@ -19,8 +18,7 @@ async function fillLoginForm(
   email: string,
   password: string,
 ): Promise<void> {
-  await page.fill('#email', email)
-  await page.fill('#password', password)
+  await fillCredentials(page, email, password)
   await page.click('button[type="submit"]')
 }
 
@@ -55,10 +53,14 @@ test.describe('auth — login flow', () => {
     await expect(toast.locator('span.flex-1')).not.toBeEmpty()
   })
 
-  test('logout clears the cookie and redirects to /login', async ({ page }) => {
-    // First log in so there is a session to log out from.
+  test('logout clears the cookie and redirects to /login', async ({ page, api }) => {
+    // Its own admin account: signing out rotates the SecurityStamp and
+    // revokes every token for that user, and doing that to the shared admin
+    // quietly broke specs scheduled later in the run.
+    const user = await api.adminUser()
+
     await page.goto('/login')
-    await fillLoginForm(page, ADMIN_EMAIL, ADMIN_PASSWORD)
+    await fillLoginForm(page, user.email, user.password)
     await expect(page).toHaveURL('/admin')
 
     // Click "Sign out" in the sidebar footer.
@@ -76,14 +78,20 @@ test.describe('auth — login flow', () => {
   }) => {
     await page.goto('/admin')
 
-    // The auth middleware encodes the intended path as the redirect query param.
-    await expect(page).toHaveURL('/login?redirect=%2Fadmin')
+    // The middleware builds the param with encodeURIComponent, but asserting
+    // the encoded spelling tests Vue Router's serialiser rather than the app:
+    // the router re-serialises the query and leaves "/" literal, which RFC
+    // 3986 allows in a query value. Assert the decoded value instead — that
+    // is what login.vue actually reads.
+    await expect(page).toHaveURL(/\/login\?redirect=/)
+    expect(new URL(page.url()).searchParams.get('redirect')).toBe('/admin')
   })
 
   test('post-login redirect sends user to the originally requested route', async ({ page }) => {
     // Navigate to a protected sub-route without being logged in.
     await page.goto('/admin/appointments')
-    await expect(page).toHaveURL('/login?redirect=%2Fadmin%2Fappointments')
+    await expect(page).toHaveURL(/\/login\?redirect=/)
+    expect(new URL(page.url()).searchParams.get('redirect')).toBe('/admin/appointments')
 
     // Log in — login.vue reads route.query.redirect and navigates there.
     await fillLoginForm(page, ADMIN_EMAIL, ADMIN_PASSWORD)
@@ -111,20 +119,26 @@ test.describe('auth — login flow', () => {
 // ── Role-based access ─────────────────────────────────────────────────────────
 
 test.describe('auth — role-based redirect', () => {
-  test('user with non-Admin role is redirected to / when accessing /admin', async ({ page }) => {
-    // This test requires a seeded user with the User role.
-    // Seed user: user@barbershop.com / User@123 (role: User).
-    // Skip when the user account is not available in the current environment.
-    test.skip(
-      !process.env.USER_EMAIL || !process.env.USER_PASSWORD,
-      'Set USER_EMAIL and USER_PASSWORD env vars for a seeded User-role account',
-    )
+  test('user with non-Admin role is redirected to / when accessing /admin', async ({ page, api }) => {
+    // Creates the account it needs, rather than waiting for one to exist.
+    //
+    // This used to skip itself unless USER_EMAIL and USER_PASSWORD were set,
+    // which nothing sets, so the one case covering "a signed-in non-admin
+    // cannot reach the admin area" never ran anywhere — the single rule that
+    // keeps a client out of the staff console. UserRoles.User is 1; the
+    // fixture deletes the account on teardown.
+    const user = await api.throwawayUser(1, 'nonadmin')
 
     await page.goto('/login')
-    await fillLoginForm(page, process.env.USER_EMAIL!, process.env.USER_PASSWORD!)
-    await expect(page).toHaveURL('/')
+    await seedSession(page, { email: user.email, password: user.password })
 
-    // Attempting to access /admin after a User login must redirect to /.
+    // Not /admin yet: establish that the account really is signed in, so a
+    // redirect below is the role guard turning it away and not an
+    // unauthenticated bounce, which would pass for the wrong reason.
+    await page.goto('/')
+    await expect(page).toHaveURL('/')
+    await expect(page.getByRole('link', { name: 'Dashboard' })).toHaveCount(0)
+
     await page.goto('/admin')
     await expect(page).toHaveURL('/')
   })
@@ -133,25 +147,27 @@ test.describe('auth — role-based redirect', () => {
 // ── Lockout test — potentially destructive ────────────────────────────────────
 
 test.describe('auth — account lockout', () => {
-  test('5 failed login attempts trigger an account-locked message', async ({ page }) => {
+  test('5 failed login attempts trigger an account-locked message', async ({ page, api }) => {
+    // Its own account, created and deleted by this test. Locking the shared
+    // admin here is what used to break every admin spec scheduled after it,
+    // with a failure message that pointed nowhere near the cause.
+    const victim = await api.lockoutUser()
+
+    // The threshold is reached through the API helper rather than six form
+    // submissions: the auth endpoint allows 30 requests per minute per IP,
+    // and in a full run that budget is already spent by the time this spec
+    // starts, so the attempts came back throttled and never locked anything.
+    // The helper waits the window out and confirms the account really locked.
+    await api.lockAccount(victim.email)
+
+    // What this test is actually about: the UI surfaces the lockout.
     await page.goto('/login')
-
-    // Make 5 consecutive failed login attempts to trigger the lockout threshold.
-    for (let i = 0; i < 5; i++) {
-      await page.fill('#email', ADMIN_EMAIL)
-      await page.fill('#password', 'WrongPassword!99')
-      await page.click('button[type="submit"]')
-
-      // Wait for the error toast to appear before the next attempt.
-      await expect(page.locator('.toast').first()).toBeVisible()
-    }
-
-    // The next attempt (6th) should return the lockout message.
-    await page.fill('#email', ADMIN_EMAIL)
+    await page.fill('#email', victim.email)
     await page.fill('#password', 'WrongPassword!99')
     await page.click('button[type="submit"]')
 
-    // The toast message must mention that the account is locked.
-    await expect(page.locator('.toast').first()).toContainText(/locked/i)
+    // Match by text, not position: toasts linger and stack, so .first() was
+    // the oldest one and still read "Invalid credentials".
+    await expect(page.locator('.toast').filter({ hasText: /locked/i })).toBeVisible()
   })
 })

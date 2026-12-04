@@ -1,6 +1,9 @@
 <script setup lang="ts">
 // Login page. Handles email/password and Google Identity Services sign-in.
 // Automatically redirects already-authenticated users to the appropriate page.
+import { safeRedirect } from '~/utils/validation'
+import { GSI_SRC, consumeGoogleSignOut } from '~/utils/googleSignIn'
+
 definePageMeta({ layout: 'default' })
 
 const route = useRoute()
@@ -25,7 +28,7 @@ const rememberMe = ref(false)
 // Admins go to /admin; all other roles go to /my (client portal).
 watchEffect(() => {
   if (isLoggedIn.value) {
-    const redirect = (route.query.redirect as string) || (isAdmin.value ? '/admin' : '/my')
+    const redirect = safeRedirect(route.query.redirect, isAdmin.value ? '/admin' : '/my')
     navigateTo(redirect)
   }
 })
@@ -38,7 +41,7 @@ async function handleLogin(): Promise<void> {
   const success = await login(form.email, form.password, rememberMe.value)
   loading.value = false
   if (success) {
-    const redirect = (route.query.redirect as string) || (isAdmin.value ? '/admin' : '/my')
+    const redirect = safeRedirect(route.query.redirect, isAdmin.value ? '/admin' : '/my')
     await navigateTo(redirect)
   }
 }
@@ -48,11 +51,22 @@ async function handleLogin(): Promise<void> {
 // throws "parameter client_id is not set correctly".
 const googleEnabled = computed(() => !!useRuntimeConfig().public.googleClientId)
 
+// The SDK is loaded by this page alone, and only when sign-in with Google is
+// configured — a deployment without a client ID never downloads it. Rendered
+// into the server HTML for /login, and injected on client-side navigation to
+// it. Leaving the page removes the tag but not window.google, which is what
+// lets logout() call disableAutoSelect() after an in-app sign-in.
+useHead(() => ({
+  script: googleEnabled.value
+    ? [{ src: GSI_SRC, async: true, defer: true, key: 'gsi-client' }]
+    : [],
+}))
+
 // Initialises the Google Identity Services button in the #google-btn container
 // and triggers the One Tap prompt so users already signed into Google on this
 // device get an automatic sign-in popup without clicking anything.
 function initGoogle(): void {
-  // window.google is injected by the GSI script loaded in nuxt.config.ts head.
+  // window.google is injected by the GSI script this page adds via useHead.
   window.google?.accounts.id.initialize({
     client_id: useRuntimeConfig().public.googleClientId as string,
     // Reads rememberMe.value at the moment Google returns the credential so the
@@ -73,9 +87,22 @@ function initGoogle(): void {
     itp_support: true,
   })
 
+  // Record a sign-out that happened where the SDK was not loaded — typically
+  // after a full reload on /admin or /my. Must run before prompt(): with
+  // auto_select on, One Tap would otherwise sign the user straight back in,
+  // which is the dead loop Google's docs warn about. See googleSignIn.ts.
+  if (consumeGoogleSignOut()) {
+    window.google?.accounts.id.disableAutoSelect()
+  }
+
   // Renders the visible "Sign in with Google" button as a fallback for when
   // One Tap is suppressed (e.g. user already dismissed it, FedCM blocked).
-  window.google?.accounts.id.renderButton(document.getElementById('google-btn')!, {
+  // Guarded rather than asserted with `!`: this runs from a polling callback,
+  // so by the time it fires the element may be gone.
+  const buttonEl = document.getElementById('google-btn')
+  if (!buttonEl) return
+
+  window.google?.accounts.id.renderButton(buttonEl, {
     theme: 'filled_black',
     size: 'large',
     width: 300,
@@ -93,19 +120,35 @@ function initGoogle(): void {
 // Mount the Google button once the SDK is available. Retries every 200 ms
 // until window.google is defined (the script loads async). Skipped entirely
 // when no client ID is configured (typical for local development).
+let gsiPoll: ReturnType<typeof setInterval> | null = null
+let gsiTimeout: ReturnType<typeof setTimeout> | null = null
+
+function stopGsiPolling(): void {
+  if (gsiPoll) { clearInterval(gsiPoll); gsiPoll = null }
+  if (gsiTimeout) { clearTimeout(gsiTimeout); gsiTimeout = null }
+}
+
 onMounted(() => {
   if (!googleEnabled.value) return
 
-  const interval = setInterval(() => {
+  gsiPoll = setInterval(() => {
     if (window.google) {
-      clearInterval(interval)
+      stopGsiPolling()
       initGoogle()
     }
   }, 200)
 
   // Safety: stop polling after 10 seconds regardless.
-  setTimeout(() => clearInterval(interval), 10_000)
+  gsiTimeout = setTimeout(stopGsiPolling, 10_000)
 })
+
+// Neither timer used to be cleared on unmount. If the GSI script finished
+// loading after the user had already moved on to /register, initGoogle() ran
+// against a detached DOM — renderButton received null, and prompt() opened
+// Google's One Tap card on top of the signup form. With auto_select enabled, a
+// reflex tap there signed the user in and redirected them out of the
+// registration they were halfway through typing.
+onUnmounted(stopGsiPolling)
 </script>
 
 <template>
@@ -217,14 +260,20 @@ onMounted(() => {
         </NuxtLink>
       </div>
 
-      <!-- Links for clients: register or switch to staff login. -->
+      <!--
+        Underlined at rest, not only on hover. These sit inside a sentence, so
+        colour alone is the only thing separating link from prose for anyone
+        who cannot distinguish the gold — which is what axe's
+        link-in-text-block rule objects to. Standalone links elsewhere (nav
+        items, buttons) are not in a text block and do not need this.
+      -->
       <p class="text-center text-sm text-muted mt-3">
         {{ $t('login.noAccount') }}
-        <NuxtLink to="/register" class="text-gold-400 hover:underline ml-1">{{ $t('nav.register') }}</NuxtLink>
+        <NuxtLink to="/register" class="text-gold-400 underline ml-1">{{ $t('nav.register') }}</NuxtLink>
       </p>
       <p class="text-center text-sm text-muted mt-2">
         {{ $t('login.areYouStaff') }}
-        <NuxtLink to="/staff-login" class="text-gold-400 hover:underline ml-1">{{ $t('nav.staffLogin') }}</NuxtLink>
+        <NuxtLink to="/staff-login" class="text-gold-400 underline ml-1">{{ $t('nav.staffLogin') }}</NuxtLink>
       </p>
 
       <!-- Divider and Google sign-in are hidden when no client ID is configured. -->

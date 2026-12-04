@@ -1,7 +1,7 @@
 // Accessibility tests using @axe-core/playwright.
 // Verifies zero critical/serious violations on all key routes.
 // Run: npx playwright test tests/e2e/a11y.spec.ts
-import { test } from '@playwright/test'
+import { test, fillCredentials } from './fixtures'
 import AxeBuilder from '@axe-core/playwright'
 
 // Helper: perform axe analysis and assert no critical/serious violations.
@@ -44,11 +44,23 @@ test('booking step 1 (service selection) has no critical/serious a11y violations
 // ── Admin routes (require authentication) ─────────────────────────────────────
 
 test.describe('admin a11y', () => {
+  // axe walks the whole DOM, and the admin tables render every row they have —
+  // admin/appointments deliberately does not paginate, because batch selection
+  // acts on what is on screen (see pages/admin/appointments.vue). Measured on
+  // this stack: 840 rows, 32.8 seconds, zero critical or serious violations.
+  // At the default 30-second budget that reads as an accessibility failure
+  // when it is a page-size one, so the budget is raised here rather than the
+  // signal thrown away.
+  //
+  // It is not a free pass. The cost grows with the table, so if these cases
+  // start timing out again the page has got heavier, and the answer then is to
+  // bound the table — not to raise this number a second time.
+  test.describe.configure({ timeout: 120_000 })
+
   // Log in once before all admin tests.
   test.beforeEach(async ({ page }) => {
     await page.goto('/login')
-    await page.fill('input[type="email"]', 'admin@barbershop.com')
-    await page.fill('input[type="password"]', 'Admin@123')
+    await fillCredentials(page, 'admin@barbershop.com', 'Admin@123')
     await page.click('button[type="submit"]')
     await page.waitForURL('/admin')
   })

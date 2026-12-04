@@ -5,6 +5,7 @@
 import dayjs from 'dayjs'
 import { UserRole } from '~/types'
 import type { User, UserRequest } from '~/types'
+import { MIN_PASSWORD_LENGTH } from '~/utils/validation'
 
 definePageMeta({ layout: 'admin', middleware: 'admin' })
 
@@ -13,7 +14,7 @@ definePageMeta({ layout: 'admin', middleware: 'admin' })
 const usersStore = useUsersStore()
 const customersStore = useCustomersStore()
 const workersStore = useWorkersStore()
-const { items, loading } = storeToRefs(usersStore)
+const { items, loading, error } = storeToRefs(usersStore)
 
 // ── Filter ─────────────────────────────────────────────────────────────────
 
@@ -32,143 +33,111 @@ const filtered = computed(() => {
   })
 })
 
-// ── Sort state ─────────────────────────────────────────────────────────────
+// ── Sort + pagination ──────────────────────────────────────────────────────
 
 type UserSortKey = 'role' | 'status' | 'lockout'
 
-const sortKey = ref<UserSortKey>('role')
-const sortDir = ref<'asc' | 'desc'>('asc')
-
-function toggleSort(key: UserSortKey): void {
-  if (sortKey.value === key) sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc'
-  else { sortKey.value = key; sortDir.value = 'asc' }
-}
-
-const sorted = computed(() => {
-  const d = sortDir.value === 'asc' ? 1 : -1
-  return [...filtered.value].sort((a, b) => {
-    switch (sortKey.value) {
-      case 'role':   return d * (a.userRole - b.userRole)
-      case 'status': return d * ((a.isActive ? 1 : 0) - (b.isActive ? 1 : 0))
-      case 'lockout': {
-        // Null lockouts go last regardless of direction.
+const { sortKey, sortDir, toggleSort, sorted, paginated, loadMore } =
+  useSortableList<User, UserSortKey>(filtered, {
+    resetOn: [searchQuery, roleFilter],
+    defaultKey: 'role',
+    pageSize: 20,
+    comparators: {
+      role: (a, b, d) => d * (a.userRole - b.userRole),
+      status: (a, b, d) => d * ((a.isActive ? 1 : 0) - (b.isActive ? 1 : 0)),
+      // Null lockouts stay last in both directions, which is why the direction
+      // is applied inside the comparator rather than to its result.
+      lockout: (a, b, d) => {
         if (!a.lockoutEnd && !b.lockoutEnd) return 0
         if (!a.lockoutEnd) return 1
         if (!b.lockoutEnd) return -1
         return d * (new Date(a.lockoutEnd).getTime() - new Date(b.lockoutEnd).getTime())
-      }
-      default: return 0
-    }
+      },
+    },
   })
-})
-
-// ── Pagination ─────────────────────────────────────────────────────────────
-
-const pageSize = ref(20)
-
-// Reset to first page whenever filter or sort changes.
-watch([searchQuery, roleFilter, sortKey, sortDir], () => { pageSize.value = 20 })
-
-const paginated = computed(() => sorted.value.slice(0, pageSize.value))
-
-function loadMore(): void { pageSize.value += 20 }
 
 // ── Create / Edit modal ────────────────────────────────────────────────────
 
-const showModal = ref(false)
-const editing = ref<User | null>(null)
-
-const form = reactive({
-  email: '',
-  password: '',
-  userRole: UserRole.Client as UserRole,
-  isActive: true,
-  customerId: null as number | null,
-  workerId: null as number | null,
-})
-
-const saving = ref(false)
-
-// Validation: email required; password required + min 8 chars only when creating.
-const formValid = computed(() => {
-  if (!form.email.trim()) return false
-  if (!editing.value && form.password.length < 8) return false
-  return true
-})
-
-function openCreate(): void {
-  editing.value = null
-  Object.assign(form, {
-    email: '',
-    password: '',
-    userRole: UserRole.Client,
-    isActive: true,
-    customerId: null,
-    workerId: null,
-  })
-  showModal.value = true
+interface UserForm {
+  email: string
+  password: string
+  userRole: UserRole
+  isActive: boolean
+  customerId: number | null
+  workerId: number | null
 }
 
-function openEdit(u: User): void {
-  editing.value = u
-  Object.assign(form, {
+const blankUser = (): UserForm => ({
+  email: '',
+  password: '',
+  userRole: UserRole.Client,
+  isActive: true,
+  customerId: null,
+  workerId: null,
+})
+
+const {
+  isOpen: showModal,
+  editing,
+  form,
+  saving,
+  openCreate,
+  openEdit,
+  submit,
+} = useCrudModal<User, UserForm>({
+  blank: blankUser,
+  toForm: (u) => ({
     email: u.email,
     password: '',
     userRole: u.userRole,
     isActive: u.isActive,
     customerId: u.customerId ?? null,
     workerId: u.workerId ?? null,
-  })
-  showModal.value = true
-}
+  }),
+  persist: (row, draft) => {
+    // Backend's AutoMapper hashes whatever lands in PasswordHash, so we send
+    // the plain password under that key. On edit, omit the password to keep
+    // the existing hash; the backend treats an empty string as "no change"
+    // only when it has been configured to, so we just pass the original value.
+    const body: UserRequest = {
+      email: draft.email,
+      passwordHash: row ? '' : draft.password,
+      userRole: draft.userRole,
+      isActive: draft.isActive,
+      customerId: draft.customerId ?? undefined,
+      workerId: draft.workerId ?? undefined,
+    }
 
+    return row ? usersStore.update(row.id, body) : usersStore.create(body)
+  },
+  onSaved: () => usersStore.fetchAll(),
+})
+
+// Validation: email required; password required + min 8 chars only when creating.
+const formValid = computed(() => {
+  if (!form.email.trim()) return false
+  if (!editing.value && form.password.length < MIN_PASSWORD_LENGTH) return false
+  return true
+})
+
+// Guard lives here, not on the button: the form can still submit with Enter.
 async function saveUser(): Promise<void> {
   if (!formValid.value) return
-  saving.value = true
-
-  // Backend's AutoMapper hashes whatever lands in PasswordHash, so we send the
-  // plain password under that key. On edit, omit the password to keep the
-  // existing hash; the backend treats an empty string as "no change" only when
-  // it has been configured to, so we just pass the original value.
-  const body: UserRequest = {
-    email: form.email,
-    passwordHash: editing.value ? '' : form.password,
-    userRole: form.userRole,
-    isActive: form.isActive,
-    customerId: form.customerId ?? undefined,
-    workerId: form.workerId ?? undefined,
-  }
-
-  const ok = editing.value
-    ? await usersStore.update(editing.value.id, body)
-    : await usersStore.create(body)
-
-  saving.value = false
-  if (ok) {
-    showModal.value = false
-    await usersStore.fetchAll()
-  }
+  await submit()
 }
 
 // ── Delete confirmation ─────────────────────────────────────────────────────
 
-const showDeleteDialog = ref(false)
-const deleteTarget = ref<User | null>(null)
-
-function promptDelete(u: User): void {
-  deleteTarget.value = u
-  showDeleteDialog.value = true
-}
-
-async function confirmDelete(): Promise<void> {
-  if (!deleteTarget.value) return
-  const ok = await usersStore.remove(deleteTarget.value.id)
-  if (ok) {
-    showDeleteDialog.value = false
-    deleteTarget.value = null
-    await usersStore.fetchAll()
-  }
-}
+const {
+  isOpen: showDeleteDialog,
+  target: deleteTarget,
+  prompt: promptDelete,
+  confirm: confirmDelete,
+} = useDeleteConfirm<User>(async (u) => {
+  const ok = await usersStore.remove(u.id)
+  if (ok) await usersStore.fetchAll()
+  return ok
+})
 
 // ── Unlock action ───────────────────────────────────────────────────────────
 
@@ -255,6 +224,15 @@ const emailSuggestions = computed<string[]>(() => {
 // Auto-fill the email when there is exactly one unique suggestion.
 // When two different emails are available the dropdown lets the user choose.
 watch(emailSuggestions, (suggestions) => {
+  // Creation only. openEdit() assigns email first and customerId/workerId
+  // after, so on the next flush this computed went from [] to [personalEmail]
+  // and overwrote the address the account actually signs in with — before the
+  // first render, so there was not even a flash to notice. Opening a user
+  // merely to untick "active" silently rebound their login to their personal
+  // address, and they were locked out with no explanation the backend could
+  // give them.
+  if (editing.value) return
+
   const [onlySuggestion] = suggestions
   if (suggestions.length === 1 && onlySuggestion !== undefined) form.email = onlySuggestion
 })
@@ -274,24 +252,26 @@ function pickEmail(email: string): void {
 
 // ── Lifecycle ───────────────────────────────────────────────────────────────
 
-let unsubscribe: (() => void) | null = null
+useRealtimePage(() => usersStore.subscribeRealtime())
 
-onMounted(async () => {
-  await Promise.all([
+onMounted(() => {
+  void Promise.all([
     usersStore.fetchAll(),
     customersStore.fetchAll(),
     workersStore.fetchAll(),
   ])
-  unsubscribe = usersStore.subscribeRealtime()
-})
-
-onUnmounted(() => {
-  unsubscribe?.()
 })
 </script>
 
 <template>
   <div class="p-6 space-y-6">
+
+    <!--
+      Load failure, surfaced instead of falling through to the empty state.
+      Without this an API outage read as "no records", which the operator has
+      no way to distinguish from a genuinely empty table.
+    -->
+    <UiErrorState :message="error" @retry="usersStore.fetchAll()" />
     <!-- Page header -->
     <div class="flex items-center justify-between">
       <h1 class="font-display text-2xl text-primary">Users</h1>
@@ -496,8 +476,8 @@ onUnmounted(() => {
             autocomplete="new-password"
             required
           >
-          <p v-if="form.password.length > 0 && form.password.length < 8" class="text-xs text-red-400 mt-1">
-            Password must be at least 8 characters
+          <p v-if="form.password.length > 0 && form.password.length < MIN_PASSWORD_LENGTH" class="text-xs text-red-400 mt-1">
+            Password must be at least {{ MIN_PASSWORD_LENGTH }} characters
           </p>
         </div>
 

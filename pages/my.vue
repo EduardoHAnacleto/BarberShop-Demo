@@ -2,43 +2,63 @@
 // Client portal: profile editor + split-view appointment history.
 // Left column: upcoming and ongoing appointments (can be cancelled).
 // Right column: past appointments (completed, cancelled, etc.).
-import dayjs from 'dayjs'
 import type { Customer, Appointment, Review, LoyaltyStatus, WaitlistEntry } from '~/types'
 import { AppointmentStatus } from '~/types'
-import { isInDateRange, byProximityToNow } from '~/utils/appointmentFilters'
+import { isInDateRange, byScheduledTime } from '~/utils/appointmentFilters'
+import { shopDate, zonedNowWallClock } from '~/utils/localDate'
 import type { DateFilter } from '~/utils/appointmentFilters'
+import { MIN_PASSWORD_LENGTH } from '~/utils/validation'
 
 definePageMeta({ layout: 'default', middleware: 'auth' })
 
 const { api } = useApi()
 const toast = useToast()
+const { t } = useI18n()
+
+// Reactive "now" (refreshed every 60s) so an appointment crossing its start
+// time while the page is open moves from Upcoming to Past without a reload,
+// and so the date picker's minimum rolls over at midnight. Declared up here
+// because several computeds below depend on it.
+const now = useNow({ interval: 60_000 })
 const { userId, logout } = useAuth()
+
+// "Now" as read on the shop's clock, "YYYY-MM-DDTHH:mm:ss". scheduledFor is
+// the shop's naive wall-clock in that same format, so the two compare
+// correctly as plain strings. `new Date(scheduledFor)` read it in the
+// browser's zone instead: for a customer away from the shop's zone (a client
+// travelling, a phone set to another zone) bookings switched between Upcoming
+// and Past hours early or late, and a booking that had not happened yet could
+// lose its Cancel and Reschedule buttons.
+const shopTimeZone = useRuntimeConfig().public.shopTimeZone as string
+const shopNow = computed(() => zonedNowWallClock(shopTimeZone, now.value))
 
 // ── Change password ─────────────────────────────────────────────────────────
 
-const showPasswordForm = ref(false)
-const passwordForm = reactive({ current: '', next: '', confirm: '' })
 const changingPassword = ref(false)
+const passwordFormRef = ref<{ reset: () => void } | null>(null)
 
-async function changePassword(): Promise<void> {
-  if (passwordForm.next.length < 8) {
-    toast.error('New password must be at least 8 characters')
+// Validation and the request stay here rather than in the form component: a
+// successful change revokes every session server-side, so it has to end in the
+// page's logout.
+async function changePassword(payload: { current: string; next: string; confirm: string }): Promise<void> {
+  if (payload.next.length < MIN_PASSWORD_LENGTH) {
+    toast.error(t('myAccount.passwordTooShort', { min: MIN_PASSWORD_LENGTH }))
     return
   }
-  if (passwordForm.next !== passwordForm.confirm) {
-    toast.error('New passwords do not match')
+  if (payload.next !== payload.confirm) {
+    toast.error(t('myAccount.passwordsDoNotMatch'))
     return
   }
 
   changingPassword.value = true
   try {
-    await api.auth.changePassword(passwordForm.current, passwordForm.next)
-    toast.success('Password changed. Please sign in again.')
+    await api.auth.changePassword(payload.current, payload.next)
+    passwordFormRef.value?.reset()
+    toast.success(t('myAccount.passwordChanged'))
     // The server revoked every session; send the user back to login.
     await logout()
   } catch (err: unknown) {
-    const msg = (err as { response?: { data?: string } }).response?.data ?? 'Could not change password'
-    toast.error(typeof msg === 'string' ? msg : 'Could not change password')
+    toast.error(apiErrorMessage(err, t('myAccount.passwordChangeFailed')))
   } finally {
     changingPassword.value = false
   }
@@ -53,6 +73,13 @@ const loyalty = ref<LoyaltyStatus | null>(null)
 const waitlist = ref<WaitlistEntry[]>([])
 const pageLoading = ref(true)
 const noProfile = ref(false)
+
+// Load failure. Without this the catch below only fired a toast, which fades
+// after six seconds: customer stayed null, noProfile stayed false, and none of
+// the template's three branches matched — so an authenticated user hitting a
+// transient network error was left staring at the page title and nothing else,
+// with no error and no way to retry.
+const loadError = ref<string | null>(null)
 
 // Percentage of the current reward cycle completed, for the progress bar.
 const loyaltyProgressPercent = computed(() => {
@@ -86,8 +113,15 @@ const rescheduleTime = ref('')
 const rescheduleLoading = ref(false)
 const rescheduleSaving = ref(false)
 
-// Earliest selectable day (today) for the date input.
-const todayIso = new Date().toISOString().slice(0, 10)
+// Earliest selectable day (the shop's today) for the date input.
+// The shop's calendar, not the browser's and not toISOString(): the dates in
+// the picker are shop dates (they are sent to the API as shop wall-clock), so
+// a browser in another zone offered yesterday, or hid today, depending on
+// which side of the shop it sits. The UTC slice it replaced was wrong the same
+// way for anyone east of the prime meridian. Being a computed keeps it correct
+// in a PWA left open overnight, where an old const froze on the day the page
+// was opened.
+const todayIso = computed(() => shopDate(shopTimeZone, now.value))
 
 function openReschedule(appt: Appointment): void {
   reschedulingAppt.value = appt
@@ -100,6 +134,12 @@ function closeReschedule(): void {
   reschedulingAppt.value = null
 }
 
+// Monotonic request counter — see the note on the same guard in book/index.vue.
+// Typing a date by hand fires @change on each edit in some browsers, so three
+// requests can be in flight from "1", "10", "10/09"; whichever answered last
+// used to win regardless of which date it described.
+let rescheduleRequestId = 0
+
 // Loads the worker's server-computed availability for the chosen day/service.
 async function onRescheduleDateChange(): Promise<void> {
   rescheduleTime.value = ''
@@ -107,19 +147,26 @@ async function onRescheduleDateChange(): Promise<void> {
   const appt = reschedulingAppt.value
   if (!appt || !rescheduleDate.value) return
 
+  const requestId = ++rescheduleRequestId
+  const forDate = rescheduleDate.value
+
   rescheduleLoading.value = true
   try {
     const result = await api.workers.availability(
       appt.workerId,
-      rescheduleDate.value,
+      forDate,
       appt.serviceId,
     )
+    // Superseded, or the modal moved on (different date, or closed entirely).
+    if (requestId !== rescheduleRequestId) return
+    if (forDate !== rescheduleDate.value || reschedulingAppt.value?.id !== appt.id) return
+
     rescheduleSlots.value = result.slots
   } catch (err: unknown) {
-    const msg = (err as { response?: { data?: string } }).response?.data ?? 'Failed to load availability'
-    toast.error(typeof msg === 'string' ? msg : 'Failed to load availability')
+    if (requestId !== rescheduleRequestId) return
+    toast.error(apiErrorMessage(err, t('myAccount.availabilityFailed')))
   } finally {
-    rescheduleLoading.value = false
+    if (requestId === rescheduleRequestId) rescheduleLoading.value = false
   }
 }
 
@@ -142,11 +189,10 @@ async function confirmReschedule(): Promise<void> {
     // Reflect the new time locally so the list re-sorts immediately.
     const local = appointments.value.find((a) => a.id === appt.id)
     if (local) local.scheduledFor = updated.scheduledFor
-    toast.success('Appointment rescheduled')
+    toast.success(t('myAccount.rescheduled'))
     closeReschedule()
   } catch (err: unknown) {
-    const msg = (err as { response?: { data?: string } }).response?.data ?? 'Could not reschedule'
-    toast.error(typeof msg === 'string' ? msg : 'Could not reschedule')
+    toast.error(apiErrorMessage(err, t('myAccount.rescheduleFailed')))
   } finally {
     rescheduleSaving.value = false
   }
@@ -181,11 +227,10 @@ async function submitReview(): Promise<void> {
       comment: reviewForm.comment.trim(),
     })
     reviews.value.push(created)
-    toast.success('Thanks for your feedback!')
+    toast.success(t('myAccount.reviewThanks'))
     closeReview()
   } catch (err: unknown) {
-    const msg = (err as { response?: { data?: string } }).response?.data ?? 'Could not submit review'
-    toast.error(typeof msg === 'string' ? msg : 'Could not submit review')
+    toast.error(apiErrorMessage(err, t('myAccount.reviewFailed')))
   } finally {
     submittingReview.value = false
   }
@@ -193,40 +238,28 @@ async function submitReview(): Promise<void> {
 
 // ── Profile edit ──────────────────────────────────────────────────────────────
 
-const editMode = ref(false)
-
-// Edit form state — mirrors the customer fields.
-const editForm = reactive({ name: '', email: '', phoneNumber: '' })
-
-function openEdit(): void {
-  if (!customer.value) return
-  editForm.name = customer.value.name
-  editForm.email = customer.value.email
-  editForm.phoneNumber = customer.value.phoneNumber
-  editMode.value = true
-}
-
-function cancelEdit(): void {
-  editMode.value = false
-}
+// Edit mode and the form fields belong to ClientProfileCard; the request stays
+// here, with the rest of the page's API calls. The card is only told to leave
+// edit mode once the update has actually landed — closing it on submit would
+// throw away what the user typed whenever the request failed.
+const profileCardRef = ref<{ exitEdit: () => void } | null>(null)
 
 const saving = ref(false)
 
-async function saveProfile(): Promise<void> {
+async function saveProfile(values: {
+  name: string
+  email: string
+  phoneNumber: string
+}): Promise<void> {
   if (!customer.value) return
   saving.value = true
   try {
-    const updated = await api.customers.updateMe({
-      name: editForm.name.trim(),
-      email: editForm.email.trim(),
-      phoneNumber: editForm.phoneNumber.trim(),
-    })
+    const updated = await api.customers.updateMe(values)
     customer.value = updated
-    editMode.value = false
-    toast.success('Profile updated')
+    profileCardRef.value?.exitEdit()
+    toast.success(t('myAccount.profileUpdated'))
   } catch (err: unknown) {
-    const msg = (err as { response?: { data?: string } }).response?.data ?? 'Update failed'
-    toast.error(typeof msg === 'string' ? msg : 'Update failed')
+    toast.error(apiErrorMessage(err, t('myAccount.profileUpdateFailed')))
   } finally {
     saving.value = false
   }
@@ -234,13 +267,10 @@ async function saveProfile(): Promise<void> {
 
 // ── Appointment classification ────────────────────────────────────────────────
 
-// Reactive "now" (refreshed every 60s) so an appointment crossing its start
-// time while the page is open moves from Upcoming to Past without a reload.
-const now = useNow({ interval: 60_000 })
-
-// Keeps only appointments whose scheduledFor falls inside the selected period.
+// Keeps only appointments whose scheduledFor falls inside the selected period
+// — of the shop's calendar, for the same reason as Upcoming/Past below.
 const filtered = computed(() =>
-  appointments.value.filter((a) => isInDateRange(a.scheduledFor, filter.value)),
+  appointments.value.filter((a) => isInDateRange(a.scheduledFor, filter.value, shopNow.value)),
 )
 
 // Upcoming: Scheduled status with a future date, OR currently OnGoing.
@@ -249,9 +279,9 @@ const activeAppointments = computed(() =>
     .filter(
       (a) =>
         a.status === AppointmentStatus.OnGoing ||
-        (a.status === AppointmentStatus.Scheduled && new Date(a.scheduledFor) > now.value),
+        (a.status === AppointmentStatus.Scheduled && a.scheduledFor > shopNow.value),
     )
-    .sort((a, b) => byProximityToNow(a, b, 'asc')),
+    .sort((a, b) => byScheduledTime(a, b, 'asc')),
 )
 
 // Past: completed, cancelled, deleted, or scheduled but date already passed.
@@ -262,9 +292,9 @@ const pastAppointments = computed(() =>
         a.status === AppointmentStatus.Completed ||
         a.status === AppointmentStatus.Cancelled ||
         a.status === AppointmentStatus.Deleted ||
-        (a.status === AppointmentStatus.Scheduled && new Date(a.scheduledFor) <= now.value),
+        (a.status === AppointmentStatus.Scheduled && a.scheduledFor <= shopNow.value),
     )
-    .sort((a, b) => byProximityToNow(a, b, 'desc')),
+    .sort((a, b) => byScheduledTime(a, b, 'desc')),
 )
 
 // ── Cancel ────────────────────────────────────────────────────────────────────
@@ -276,10 +306,9 @@ async function cancelAppointment(id: number): Promise<void> {
     // Update the local appointment status so the UI reacts immediately.
     const appt = appointments.value.find((a) => a.id === id)
     if (appt) appt.status = AppointmentStatus.Cancelled
-    toast.success('Appointment cancelled')
+    toast.success(t('myAccount.appointmentCancelled'))
   } catch (err: unknown) {
-    const msg = (err as { response?: { data?: string } }).response?.data ?? 'Could not cancel appointment'
-    toast.error(typeof msg === 'string' ? msg : 'Could not cancel appointment')
+    toast.error(apiErrorMessage(err, t('myAccount.cancelFailed')))
   } finally {
     cancellingId.value = null
   }
@@ -295,10 +324,9 @@ async function leaveWaitlist(id: number): Promise<void> {
   try {
     await api.waitlist.remove(id)
     waitlist.value = waitlist.value.filter((w) => w.id !== id)
-    toast.success('Removed from waitlist')
+    toast.success(t('myAccount.waitlistRemoved'))
   } catch (err: unknown) {
-    const msg = (err as { response?: { data?: string } }).response?.data ?? 'Could not leave the waitlist'
-    toast.error(typeof msg === 'string' ? msg : 'Could not leave the waitlist')
+    toast.error(apiErrorMessage(err, t('myAccount.leaveWaitlistFailed')))
   } finally {
     leavingWaitlistId.value = null
   }
@@ -307,6 +335,7 @@ async function leaveWaitlist(id: number): Promise<void> {
 // ── Data loading ──────────────────────────────────────────────────────────────
 
 async function loadData(): Promise<void> {
+  loadError.value = null
   if (!userId.value) { pageLoading.value = false; noProfile.value = true; return }
 
   try {
@@ -324,7 +353,7 @@ async function loadData(): Promise<void> {
     customer.value = cust
     appointments.value = appts
   } catch {
-    toast.error('Failed to load your profile. Please try again.')
+    loadError.value = t('myAccount.loadFailed')
   } finally {
     pageLoading.value = false
   }
@@ -362,8 +391,8 @@ onMounted(loadData)
     <div class="max-w-5xl mx-auto px-4 py-10 space-y-8">
       <!-- Page title. -->
       <div>
-        <h1 class="font-display text-3xl text-primary">My Account</h1>
-        <p class="text-secondary text-sm mt-1">Manage your profile and appointments.</p>
+        <h1 class="font-display text-3xl text-primary">{{ $t('myAccount.title') }}</h1>
+        <p class="text-secondary text-sm mt-1">{{ $t('myAccount.subtitle') }}</p>
       </div>
 
       <!-- Loading skeleton. -->
@@ -372,159 +401,55 @@ onMounted(loadData)
         <UiSkeleton height="h-64" />
       </div>
 
+      <!-- Load failure — checked before the empty/no-profile states so a
+           network error is never presented as "you have no profile". -->
+      <UiErrorState v-else-if="loadError" :message="loadError" @retry="loadData" />
+
       <!-- No customer profile linked to this account. -->
       <div v-else-if="noProfile" class="card text-center py-12">
-        <p class="text-muted">No customer profile is linked to this account.</p>
-        <NuxtLink to="/book" class="btn-primary mt-4 inline-block">Book your first appointment</NuxtLink>
+        <p class="text-muted">{{ $t('myAccount.noProfile') }}</p>
+        <NuxtLink to="/book" class="btn-primary mt-4 inline-block">{{ $t('myAccount.bookFirst') }}</NuxtLink>
       </div>
 
       <template v-else-if="customer">
-        <!-- ── Profile card ── -->
-        <div class="card">
-          <div class="flex items-center justify-between mb-4">
-            <h2 class="font-display text-xl text-primary">Profile</h2>
-            <button v-if="!editMode" type="button" class="btn-ghost text-sm" @click="openEdit">
-              Edit
-            </button>
-          </div>
+        <ClientProfileCard
+          ref="profileCardRef"
+          :customer="customer"
+          :loyalty="loyalty"
+          :loyalty-progress-percent="loyaltyProgressPercent"
+          :saving="saving"
+          @save="saveProfile"
+        >
+          <template #password>
+            <ClientChangePasswordForm
+              ref="passwordFormRef"
+              :submitting="changingPassword"
+              @submit="changePassword"
+            />
+          </template>
+        </ClientProfileCard>
 
-          <!-- ── Loyalty progress ── -->
-          <div v-if="loyalty" class="mb-4 p-3 rounded-lg border border-gold-500/20 bg-gold-500/5">
-            <div class="flex items-center justify-between text-sm">
-              <span class="text-secondary">Loyalty progress</span>
-              <span class="font-mono text-xs text-muted">{{ loyalty.completedVisits }} completed visits</span>
-            </div>
-            <div class="mt-2 h-2 rounded-full bg-raised overflow-hidden">
-              <div
-                class="h-full bg-gold-400 transition-all"
-                :style="{ width: `${loyaltyProgressPercent}%` }"
-              />
-            </div>
-            <p v-if="loyalty.rewardReady" class="mt-2 text-sm text-gold-400 font-medium">
-              Reward ready! Ask your barber about your free visit.
-            </p>
-            <p v-else class="mt-2 text-xs text-muted">
-              {{ loyalty.visitsUntilReward }} more visit{{ loyalty.visitsUntilReward === 1 ? '' : 's' }} until your next reward.
-            </p>
-          </div>
-
-          <!-- View mode. -->
-          <dl v-if="!editMode" class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-            <div>
-              <dt class="text-muted font-mono text-xs uppercase tracking-wider">Name</dt>
-              <dd class="text-primary mt-0.5">{{ customer.name }}</dd>
-            </div>
-            <div>
-              <dt class="text-muted font-mono text-xs uppercase tracking-wider">Email</dt>
-              <dd class="text-primary mt-0.5">{{ customer.email }}</dd>
-            </div>
-            <div>
-              <dt class="text-muted font-mono text-xs uppercase tracking-wider">Phone</dt>
-              <dd class="text-primary mt-0.5">{{ customer.phoneNumber || '—' }}</dd>
-            </div>
-          </dl>
-
-          <!-- Edit mode. -->
-          <form v-else class="space-y-4" @submit.prevent="saveProfile">
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label class="label" for="edit-name">Full Name</label>
-                <input id="edit-name" v-model="editForm.name" type="text" required autocomplete="name" class="input w-full">
-              </div>
-              <div>
-                <label class="label" for="edit-email">Email</label>
-                <input id="edit-email" v-model="editForm.email" type="email" required autocomplete="email" class="input w-full">
-              </div>
-              <div>
-                <label class="label" for="edit-phone">Phone</label>
-                <input id="edit-phone" v-model="editForm.phoneNumber" type="tel" autocomplete="tel" class="input w-full">
-              </div>
-            </div>
-            <div class="flex gap-3">
-              <button type="submit" class="btn-primary" :disabled="saving">
-                {{ saving ? 'Saving…' : 'Save changes' }}
-              </button>
-              <button type="button" class="btn-ghost" @click="cancelEdit">Cancel</button>
-            </div>
-          </form>
-
-          <!-- ── Change password ── -->
-          <div class="mt-5 pt-5 border-t border-subtle">
-            <button
-              v-if="!showPasswordForm"
-              type="button"
-              class="btn-ghost text-sm"
-              @click="showPasswordForm = true"
-            >
-              Change password
-            </button>
-
-            <form v-else class="space-y-3 max-w-sm" @submit.prevent="changePassword">
-              <div>
-                <label class="label" for="pw-current">Current password</label>
-                <input id="pw-current" v-model="passwordForm.current" type="password" required autocomplete="current-password" class="input w-full">
-              </div>
-              <div>
-                <label class="label" for="pw-next">New password</label>
-                <input id="pw-next" v-model="passwordForm.next" type="password" required autocomplete="new-password" class="input w-full">
-              </div>
-              <div>
-                <label class="label" for="pw-confirm">Confirm new password</label>
-                <input id="pw-confirm" v-model="passwordForm.confirm" type="password" required autocomplete="new-password" class="input w-full">
-              </div>
-              <div class="flex gap-3">
-                <button type="submit" class="btn-primary" :disabled="changingPassword">
-                  {{ changingPassword ? 'Changing…' : 'Update password' }}
-                </button>
-                <button type="button" class="btn-ghost" @click="showPasswordForm = false">Cancel</button>
-              </div>
-            </form>
-          </div>
-        </div>
-
-        <!-- ── My waitlist ── -->
-        <div v-if="waitlist.length > 0" class="card">
-          <h2 class="font-display text-xl text-primary mb-4">My Waitlist</h2>
-          <ul class="space-y-3">
-            <li
-              v-for="entry in waitlist"
-              :key="entry.id"
-              class="flex items-center justify-between gap-4 text-sm"
-            >
-              <div>
-                <p class="text-primary">{{ entry.serviceName }} with {{ entry.workerName }}</p>
-                <p class="text-muted text-xs mt-0.5">
-                  {{ dayjs(entry.preferredDate).format('MMM DD, YYYY') }}
-                  <span v-if="entry.notified" class="text-emerald-400 ml-1">· Notified</span>
-                </p>
-              </div>
-              <button
-                type="button"
-                class="text-xs py-1 px-3 rounded text-gold-400 hover:text-gold-300 shrink-0"
-                :disabled="leavingWaitlistId === entry.id"
-                @click="leaveWaitlist(entry.id)"
-              >
-                {{ leavingWaitlistId === entry.id ? 'Leaving…' : 'Leave waitlist' }}
-              </button>
-            </li>
-          </ul>
-        </div>
+        <ClientWaitlistCard
+          :entries="waitlist"
+          :leaving-id="leavingWaitlistId"
+          @leave="leaveWaitlist"
+        />
 
         <!-- ── Appointments split view ── -->
         <div class="space-y-4">
           <!-- Filter bar header row. -->
           <div class="flex flex-wrap items-center justify-between gap-4">
-            <h2 class="font-display text-xl text-primary">Appointments</h2>
+            <h2 class="font-display text-xl text-primary">{{ $t('myAccount.appointments') }}</h2>
             <SharedDateRangeFilter v-model="filter" />
           </div>
 
           <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <!-- Left: upcoming and ongoing. -->
           <div>
-            <h3 class="font-display text-lg text-primary mb-3">Upcoming & Ongoing</h3>
+            <h3 class="font-display text-lg text-primary mb-3">{{ $t('myAccount.upcomingAndOngoing') }}</h3>
             <p v-if="activeAppointments.length === 0" class="text-muted text-sm py-4">
-              No upcoming appointments.
-              <NuxtLink to="/book" class="text-gold-400 hover:underline ml-1">Book one now →</NuxtLink>
+              {{ $t('myAccount.noUpcoming') }}
+              <NuxtLink to="/book" class="text-gold-400 underline ml-1">{{ $t('myAccount.bookOneNow') }}</NuxtLink>
             </p>
             <div v-else class="space-y-3">
               <ClientAppointmentCard
@@ -541,7 +466,7 @@ onMounted(loadData)
                     class="text-xs py-1 px-3 rounded text-gold-400 hover:text-gold-300"
                     @click="openReschedule(appt)"
                   >
-                    Reschedule
+                    {{ $t('myAccount.reschedule') }}
                   </button>
                 </template>
               </ClientAppointmentCard>
@@ -550,9 +475,9 @@ onMounted(loadData)
 
           <!-- Right: past appointments. -->
           <div>
-            <h3 class="font-display text-lg text-primary mb-3">Past Appointments</h3>
+            <h3 class="font-display text-lg text-primary mb-3">{{ $t('myAccount.pastAppointments') }}</h3>
             <p v-if="pastAppointments.length === 0" class="text-muted text-sm py-4">
-              No past appointments yet.
+              {{ $t('myAccount.noPast') }}
             </p>
             <div v-else class="space-y-3">
               <ClientAppointmentCard
@@ -574,7 +499,7 @@ onMounted(loadData)
                     class="text-xs py-1 px-3 rounded text-gold-400 hover:text-gold-300"
                     @click="openReview(appt)"
                   >
-                    Leave a review
+                    {{ $t('myAccount.leaveReview') }}
                   </button>
                 </template>
               </ClientAppointmentCard>
@@ -585,123 +510,31 @@ onMounted(loadData)
       </template>
     </div>
 
-    <!-- ── Reschedule modal ── -->
-    <UiModal
-      :model-value="reschedulingAppt !== null"
-      title="Reschedule appointment"
-      size="sm"
-      @update:model-value="(v) => { if (!v) closeReschedule() }"
-    >
-      <div v-if="reschedulingAppt" class="space-y-4">
-        <p class="text-secondary text-sm">
-          {{ reschedulingAppt.serviceName }} with {{ reschedulingAppt.workerName }}
-        </p>
+    <ClientRescheduleModal
+      :appointment="reschedulingAppt"
+      :date="rescheduleDate"
+      :time="rescheduleTime"
+      :min-date="todayIso"
+      :slots="rescheduleSlots"
+      :loading="rescheduleLoading"
+      :saving="rescheduleSaving"
+      @update:date="(v: string) => rescheduleDate = v"
+      @update:time="(v: string) => rescheduleTime = v"
+      @date-change="onRescheduleDateChange"
+      @close="closeReschedule"
+      @confirm="confirmReschedule"
+    />
 
-        <!-- New date. -->
-        <div>
-          <label class="label" for="reschedule-date">New date</label>
-          <input
-            id="reschedule-date"
-            v-model="rescheduleDate"
-            type="date"
-            :min="todayIso"
-            autocomplete="off"
-            class="input w-full"
-            @change="onRescheduleDateChange"
-          >
-        </div>
+    <ClientReviewModal
+      :appointment="reviewingAppt"
+      :rating="reviewForm.rating"
+      :comment="reviewForm.comment"
+      :submitting="submittingReview"
+      @update:rating="(v: number) => reviewForm.rating = v"
+      @update:comment="(v: string) => reviewForm.comment = v"
+      @close="closeReview"
+      @submit="submitReview"
+    />
 
-        <!-- Available slots. -->
-        <div v-if="rescheduleLoading" class="text-muted text-sm">Loading availability…</div>
-        <div v-else-if="rescheduleDate && rescheduleSlots.length === 0" class="text-muted text-sm">
-          No available times on this day.
-        </div>
-        <div v-else-if="rescheduleSlots.length > 0">
-          <span class="label">New time</span>
-          <div class="grid grid-cols-4 gap-2 mt-1">
-            <button
-              v-for="slot in rescheduleSlots"
-              :key="slot"
-              type="button"
-              class="text-sm py-1 rounded border transition-colors"
-              :class="rescheduleTime === slot
-                ? 'border-gold-500 text-gold-300 bg-gold-500/10'
-                : 'border-border text-secondary hover:border-gold-500/50'"
-              @click="rescheduleTime = slot"
-            >
-              {{ slot }}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <template #footer>
-        <button type="button" class="btn-ghost" @click="closeReschedule">Cancel</button>
-        <button
-          type="button"
-          class="btn-primary"
-          :disabled="!rescheduleTime || rescheduleSaving"
-          @click="confirmReschedule"
-        >
-          {{ rescheduleSaving ? 'Saving…' : 'Confirm' }}
-        </button>
-      </template>
-    </UiModal>
-
-    <!-- ── Leave a review modal ── -->
-    <UiModal
-      :model-value="reviewingAppt !== null"
-      title="Leave a review"
-      size="sm"
-      @update:model-value="(v) => { if (!v) closeReview() }"
-    >
-      <div v-if="reviewingAppt" class="space-y-4">
-        <p class="text-secondary text-sm">
-          {{ reviewingAppt.serviceName }} with {{ reviewingAppt.workerName }}
-        </p>
-
-        <!-- Star picker. -->
-        <div>
-          <span class="label">Rating</span>
-          <div class="flex gap-1 mt-1" role="radiogroup" aria-label="Rating">
-            <button
-              v-for="n in 5"
-              :key="n"
-              type="button"
-              class="text-2xl leading-none transition-colors"
-              :class="n <= reviewForm.rating ? 'text-gold-400' : 'text-muted hover:text-gold-500/50'"
-              :aria-pressed="n <= reviewForm.rating"
-              :aria-label="`${n} star${n === 1 ? '' : 's'}`"
-              @click="reviewForm.rating = n"
-            >★</button>
-          </div>
-        </div>
-
-        <!-- Comment. -->
-        <div>
-          <label class="label" for="review-comment">Comment (optional)</label>
-          <textarea
-            id="review-comment"
-            v-model="reviewForm.comment"
-            rows="3"
-            maxlength="1000"
-            class="input w-full"
-            placeholder="How was your visit?"
-          />
-        </div>
-      </div>
-
-      <template #footer>
-        <button type="button" class="btn-ghost" @click="closeReview">Cancel</button>
-        <button
-          type="button"
-          class="btn-primary"
-          :disabled="reviewForm.rating < 1 || submittingReview"
-          @click="submitReview"
-        >
-          {{ submittingReview ? 'Submitting…' : 'Submit review' }}
-        </button>
-      </template>
-    </UiModal>
   </div>
 </template>

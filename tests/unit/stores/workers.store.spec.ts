@@ -69,6 +69,29 @@ beforeEach(() => {
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 describe('workers store — fetchAll()', () => {
+  it('shows loading on the first load, not on a refetch over rows already loaded', async () => {
+    // workers stands in for every store built on useResourceCrud.
+    const store = useWorkersStore()
+
+    let resolveFirst!: (v: unknown) => void
+    mockApiAll.mockImplementationOnce(() => new Promise((r) => { resolveFirst = r }))
+    const first = store.fetchAll()
+    expect(store.loading).toBe(true)
+    resolveFirst([makeWorker({ id: 1 })])
+    await first
+    expect(store.loading).toBe(false)
+
+    // A realtime push refetching while the table is on screen.
+    let resolveSecond!: (v: unknown) => void
+    mockApiAll.mockImplementationOnce(() => new Promise((r) => { resolveSecond = r }))
+    const second = store.fetchAll()
+    expect(store.loading).toBe(false)
+    expect(store.items).toHaveLength(1)
+    resolveSecond([makeWorker({ id: 1 }), makeWorker({ id: 2 })])
+    await second
+    expect(store.items).toHaveLength(2)
+  })
+
   it('populates items and clears loading on success', async () => {
     const data = [makeWorker({ id: 1 }), makeWorker({ id: 2 })]
     mockApiAll.mockResolvedValueOnce(data)

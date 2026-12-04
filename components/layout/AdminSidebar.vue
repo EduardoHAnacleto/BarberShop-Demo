@@ -12,6 +12,11 @@ const collapsed = ref(false)
 const props = defineProps<{ mobileOpen?: boolean }>()
 const emit = defineEmits<{ 'update:mobileOpen': [value: boolean] }>()
 
+// The drawer is an overlay on mobile, and tapping a nav link changed the route
+// without dismissing it — so every navigation needed a second tap on the
+// backdrop before the page underneath could be read.
+watch(() => route.path, () => closeMobile())
+
 function closeMobile(): void {
   emit('update:mobileOpen', false)
 }

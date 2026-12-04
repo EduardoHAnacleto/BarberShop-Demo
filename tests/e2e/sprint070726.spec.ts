@@ -9,7 +9,7 @@
 //   Admin  : admin@barbershop.com          / Admin@123
 //   Worker : james.carter@barbershop.com   / Worker@123   (many appointments)
 //   Client : emily.johnson@example.com     / Client@123
-import { test, expect } from '@playwright/test'
+import { test, expect, seedSession, tokenFor } from './fixtures'
 
 const ADMIN = { email: 'admin@barbershop.com', password: 'Admin@123' }
 const WORKER = { email: 'james.carter@barbershop.com', password: 'Worker@123' }
@@ -20,6 +20,33 @@ const CLIENT = { email: 'emily.johnson@example.com', password: 'Client@123' }
 // through the UI. Mirrors the pattern in smoke.spec.ts.
 const API_URL = process.env.API_URL ?? 'http://localhost:8080'
 
+/**
+ * The first Monday at least `minDaysAhead` days from today, as yyyy-MM-dd.
+ *
+ * Built in local time on purpose: the shop stores and compares appointment
+ * times as naive wall-clock in its own zone, so a UTC-based date can name the
+ * wrong day either side of midnight.
+ */
+function nextMonday(minDaysAhead: number): string {
+  const d = new Date()
+  d.setHours(0, 0, 0, 0)
+  d.setDate(d.getDate() + minDaysAhead)
+  while (d.getDay() !== 1) d.setDate(d.getDate() + 1)
+
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+/**
+ * A Monday for the worker-schedule override cases, kept well clear of the
+ * waitlist test's nextMonday(28) and of booking-rules.spec's own stretch
+ * (today + 1000..4000). The override applies to every Monday, so any future
+ * one proves it; this one is just far enough out, over some seventy Mondays,
+ * that no other spec and no leftover from a killed run is sitting in the
+ * slots asserted on.
+ */
+const SCHEDULE_MONDAY = nextMonday(400 + Math.floor(Math.random() * 500))
+
 // Logs in and waits for the client-side redirect away from the login page
 // (which only happens once the JWT cookie is set), so a subsequent navigation
 // always carries the session. The staff page shows a role selector first.
@@ -27,20 +54,19 @@ async function loginVia(
   page: import('@playwright/test').Page,
   path: '/login' | '/staff-login',
   creds: { email: string; password: string },
-  staffRole?: 'Worker' | 'Admin',
+  _staffRole?: 'Worker' | 'Admin',
 ): Promise<void> {
+  // Seeds the session rather than driving the form. This spec signs in
+  // fifteen times, and the auth endpoint allows 30 requests per minute per
+  // IP — alongside the rest of the suite that budget ran out partway through
+  // a run, the submit came back throttled, the page stayed on /login, and the
+  // failure read as a navigation timeout somewhere unrelated. seedSession
+  // caches one token per account for the whole process.
+  //
+  // The login form is covered by auth.spec.ts; here signing in is setup.
   await page.goto(path)
-  // /staff-login gates the form behind a role card ("Who are you?").
-  if (path === '/staff-login' && staffRole) {
-    await page.getByRole('button', { name: new RegExp(staffRole) }).click()
-  }
-  // The two pages use different input ids (#email vs #staff-email); target the
-  // fields by their accessible label instead so the helper works on both.
-  await page.getByLabel('Email').fill(creds.email)
-  await page.getByLabel('Password', { exact: true }).fill(creds.password)
-  await page.click('button[type="submit"]')
-  // Wait until we are no longer on the login page (auth committed).
-  await page.waitForURL((url) => !url.pathname.includes('login'), { timeout: 15_000 })
+  await seedSession(page, creds)
+  await page.goto(creds === ADMIN ? '/admin' : '/')
 }
 
 // ── 1.1 — client/worker portals load (previously broke on /users/{id} 403) ──
@@ -124,6 +150,13 @@ test.describe('sprint §5.9 — command palette', () => {
   test('Ctrl+K opens the palette and navigates to a section', async ({ page }) => {
     await loginVia(page, '/login', ADMIN)
     await expect(page).toHaveURL('/admin')
+
+    // /admin is ssr:false, so the URL changes before the client has hydrated.
+    // The palette listens through useMagicKeys inside a layout component, and
+    // a Ctrl+K sent before that listener exists is simply lost — which is why
+    // this test failed intermittently and then, once build timings shifted,
+    // every run. Wait for the admin shell to be interactive first.
+    await expect(page.getByTestId('admin-sidebar')).toBeVisible()
 
     await page.keyboard.press('Control+k')
     const input = page.getByPlaceholder('Jump to…')
@@ -220,7 +253,8 @@ test.describe('sprint §5.7 — loyalty', () => {
     await page.goto('/my')
 
     await expect(page.getByText('Loyalty progress')).toBeVisible()
-    await expect(page.getByText(/completed visits/)).toBeVisible()
+    // Singular for exactly one visit: the count is pluralised per locale.
+    await expect(page.getByText(/\d+ completed visits?/)).toBeVisible()
   })
 })
 
@@ -310,9 +344,9 @@ test.describe('sprint §5.6 — waitlist', () => {
     // Seeding via the API (rather than driving a real "fully booked" day
     // through the UI) keeps this deterministic — see the booking-flow test
     // below for the full UI-driven join.
-    const loginRes = await request.post(`${API_URL}/api/auth/login`, { data: CLIENT })
-    const { token } = await loginRes.json()
-    const authHeader = { Authorization: `Bearer ${token}` }
+    // Cached per account for the process: a fresh login here is one the
+    // suite's 30-per-minute auth budget cannot afford.
+    const authHeader = { Authorization: `Bearer ${await tokenFor(CLIENT)}` }
 
     const joinRes = await request.post(`${API_URL}/api/waitlist`, {
       headers: authHeader,
@@ -343,16 +377,19 @@ test.describe('sprint §5.6 — waitlist', () => {
     // strand appointments on the target date — give this one more headroom.
     test.setTimeout(90_000)
 
-    // A Monday, confirmed open with a full slate of slots in this seed data —
-    // see the day-of-week scan in the sprint notes before changing this date.
-    const WAITLIST_DATE = '2026-09-21'
+    // A Monday, which the seed opens with a full slate of slots. Computed
+    // rather than hardcoded: the original fixed date (2026-09-21) slipped into
+    // the past, and the availability endpoint correctly reports a past day as
+    // closed with zero slots — so the test failed on the calendar, not on the
+    // waitlist. Far enough out that nothing else in the suite books into it.
+    const WAITLIST_DATE = nextMonday(28)
 
     // Force the day fully booked by booking every slot the server reports as
     // open for James Carter + Haircut — uses the same availability endpoint
     // the booking page itself calls, so no business hours are hardcoded here.
-    const loginRes = await request.post(`${API_URL}/api/auth/login`, { data: ADMIN })
-    const { token } = await loginRes.json()
-    const authHeader = { Authorization: `Bearer ${token}` }
+    // Cached per account for the process: a fresh login here is one the
+    // suite's 30-per-minute auth budget cannot afford.
+    const authHeader = { Authorization: `Bearer ${await tokenFor(ADMIN)}` }
 
     const availRes = await request.get(
       `${API_URL}/api/workers/1/availability?date=${WAITLIST_DATE}&serviceId=1`,
@@ -423,9 +460,9 @@ test.describe('sprint §5.6 — waitlist', () => {
 
 test.describe('sprint §5.3 — worker schedules', () => {
   test('admin can narrow a worker\'s hours for one day and revert to the shop default', async ({ page, request }) => {
-    const loginRes = await request.post(`${API_URL}/api/auth/login`, { data: ADMIN })
-    const { token } = await loginRes.json()
-    const authHeader = { Authorization: `Bearer ${token}` }
+    // Cached per account for the process: a fresh login here is one the
+    // suite's 30-per-minute auth budget cannot afford.
+    const authHeader = { Authorization: `Bearer ${await tokenFor(ADMIN)}` }
 
     try {
       await loginVia(page, '/login', ADMIN)
@@ -437,18 +474,38 @@ test.describe('sprint §5.3 — worker schedules', () => {
       const mondayRow = page.locator('tbody tr', { hasText: 'Monday' })
       await expect(mondayRow.getByText('Shop default')).toBeVisible()
 
-      // Narrow Monday to a short morning shift.
+      // Narrow Monday to a short morning shift. The seeded break is
+      // 12:00–13:00, which falls outside the new window, and the backend
+      // rejects that ("The break must be within the open hours") — correctly.
+      // The test used to leave the break untouched and expect success; since
+      // it only checked that *a* toast existed, the error toast satisfied
+      // that line and the failure surfaced later, on the Custom chip, which
+      // had nothing to do with the cause.
       const timeInputs = mondayRow.locator('input[type="time"]')
       await timeInputs.nth(0).fill('09:00')
       await timeInputs.nth(1).fill('12:00')
+      await timeInputs.nth(2).fill('')
+      await timeInputs.nth(3).fill('')
       await mondayRow.getByRole('button', { name: 'Save' }).click()
 
-      await expect(page.locator('.toast').first()).toBeVisible()
+      // Match the success toast by text, so a rejected save fails here rather
+      // than somewhere downstream.
+      await expect(page.locator('.toast').filter({ hasText: /updated/i })).toBeVisible()
       await expect(mondayRow.getByText('Custom')).toBeVisible()
 
       // The availability endpoint must reflect the narrowed hours immediately.
       const availRes = await request.get(
-        `${API_URL}/api/workers/1/availability?date=2026-09-21&serviceId=1`,
+        // A future Monday, so the narrowed Monday override is what shapes the
+        // grid. The date used to be hardcoded and has since gone by, and the
+        // availability endpoint rightly reports a past day as closed — the
+        // assertion below was failing on the calendar, not on the override.
+        //
+        // It also must not be nextMonday(28): the waitlist test above books
+        // *every* slot on that date on purpose, to make the day full. This
+        // one asserts 09:00 is free. Whatever cleanup leaves behind — and a
+        // run killed mid-flow leaves the lot — lands on exactly the slot
+        // checked here, and a booked 09:00 reads as a broken override.
+        `${API_URL}/api/workers/1/availability?date=${SCHEDULE_MONDAY}&serviceId=1`,
         { headers: authHeader },
       )
       const { slots } = await availRes.json() as { slots: string[] }
@@ -456,8 +513,18 @@ test.describe('sprint §5.3 — worker schedules', () => {
       expect(slots).not.toContain('17:30')
 
       // Revert — the row goes back to "Shop default" and the full grid returns.
+      // Reverting is guarded by a confirm dialog, added during the review
+      // because the button sits about 8px from Save. The test clicked the row
+      // button and stopped there, so the dialog stayed open, nothing was sent,
+      // and the failure read as the row refusing to go back.
       await mondayRow.getByRole('button', { name: 'Revert' }).click()
-      await expect(page.locator('.toast').first()).toBeVisible()
+      const confirmRevert = page.getByRole('dialog')
+      await expect(confirmRevert.getByRole('heading', { name: /revert to shop default/i })).toBeVisible()
+      await confirmRevert.getByRole('button', { name: 'Revert' }).click()
+
+      // Matched by text: an earlier toast from the save is still on screen,
+      // so .first() would assert against that one and prove nothing.
+      await expect(page.locator('.toast').filter({ hasText: /reverted|shop default/i })).toBeVisible()
       await expect(mondayRow.getByText('Shop default')).toBeVisible()
     } finally {
       // Safety net in case the UI revert step above didn't run to completion.

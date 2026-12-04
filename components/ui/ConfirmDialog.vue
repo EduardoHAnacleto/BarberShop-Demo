@@ -49,13 +49,13 @@ function confirm(): void {
     <!-- Action buttons in the footer slot. -->
     <template #footer>
       <button class="btn-ghost btn-sm" @click="cancel">
-        {{ cancelLabel ?? 'Cancel' }}
+        {{ cancelLabel ?? $t('common.cancel') }}
       </button>
       <button
         :class="dangerous ? 'btn-danger btn-sm' : 'btn-primary btn-sm'"
         @click="confirm"
       >
-        {{ confirmLabel ?? 'Confirm' }}
+        {{ confirmLabel ?? $t('common.confirm') }}
       </button>
     </template>
   </UiModal>

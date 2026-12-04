@@ -50,3 +50,36 @@ describe('toCsv()', () => {
     expect(toCsv([], columns)).toBe('ID,Name,Email')
   })
 })
+
+// ── Formula injection (CWE-1236) ──────────────────────────────────────────────
+//
+// The exported customer columns come from the unauthenticated public booking
+// form, and the file is opened by an admin. None of these cases existed before;
+// the four original tests passed with the vulnerability fully intact.
+describe('escapeField() — spreadsheet formula injection', () => {
+  const cols = [{ header: 'Name', value: (r: { name: string }) => r.name }]
+
+  it.each([
+    ['=HYPERLINK("https://evil.example","Refund")'],
+    ['+1+1'],
+    ['-2+3'],
+    ['@SUM(1+1)'],
+    ['\tleading tab'],
+  ])('prefixes %s so the spreadsheet reads it as text', (payload) => {
+    const csv = toCsv([{ name: payload }], cols)
+    const cell = csv.split('\r\n')[1]!
+    // The cell must not start with an executable character (allowing for the
+    // surrounding quotes RFC 4180 adds when the value contains a comma).
+    expect(cell.replace(/^"/, '').startsWith("'")).toBe(true)
+  })
+
+  it('leaves ordinary values untouched', () => {
+    const csv = toCsv([{ name: 'José Gonçalves' }], cols)
+    expect(csv.split('\r\n')[1]).toBe('José Gonçalves')
+  })
+
+  it('still quotes and escapes a payload that also contains a comma', () => {
+    const csv = toCsv([{ name: '=A1,"x"' }], cols)
+    expect(csv.split('\r\n')[1]).toBe('"\'=A1,""x"""')
+  })
+})

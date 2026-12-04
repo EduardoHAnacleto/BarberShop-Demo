@@ -44,5 +44,24 @@ CLAUDE.md
 # Added by code-review-graph
 .code-review-graph/
 
+# Agent tooling scratch directories — local to a machine, not project source.
+.agents/
+.codex/
+.playwright-mcp/
+
+# Ad-hoc screenshots taken while working on the UI. Roughly 30 of these had
+# accumulated in the repo root, untracked but not ignored, so any `git add -A`
+# swept ~9 MB of PNGs into the commit. Images that belong to the project live
+# in assets/ or public/.
+/*.png
+
 # Generated per-client instance packages hold real secrets (deploy/new-client.ps1)
 deploy/clients/
+
+# Cloudflare Origin Certificate for the nginx TLS listener. The private key is
+# shown once when the certificate is created and cannot be recovered, so it is
+# a real secret — and the certificate it pairs with is only useful with it.
+# See nginx/tls/origin-tls.conf.example.
+nginx/tls/*.pem
+nginx/tls/*.key
+nginx/tls/*.conf

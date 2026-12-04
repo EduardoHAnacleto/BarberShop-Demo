@@ -2,9 +2,11 @@
 // Admin dashboard. KPI cards, shop status badge, two charts and two tables.
 // See sprint plan S4.2 for the full spec.
 import dayjs from 'dayjs'
-import type { Appointment, ReportsSummary } from '~/types'
+import type { ReportsSummary } from '~/types'
+import { shopDate, zonedNowWallClock } from '~/utils/localDate'
 
 const { api } = useApi()
+const shopTimeZone = useRuntimeConfig().public.shopTimeZone as string
 const { onAppointmentsChanged, onScheduleChanged } = useSignalR()
 
 // Async-loaded chart components so Chart.js is not in the initial bundle.
@@ -24,9 +26,26 @@ const workersStore = useWorkersStore()
 const customersStore = useCustomersStore()
 const scheduleStore = useScheduleStore()
 
-const { items: appointments, loading: apptLoading, scheduled, ongoing, todayItems } = storeToRefs(appointmentsStore)
+const { items: appointments, loading: apptLoading, scheduled, ongoing } = storeToRefs(appointmentsStore)
 const { items: workers, loading: workersLoading } = storeToRefs(workersStore)
 const { items: customers, loading: customersLoading } = storeToRefs(customersStore)
+
+// Today's appointments: the shop's today, on a clock that ticks.
+//
+// This used to be a store getter comparing with dayjs(), the date on the
+// browser's clock. scheduledFor is the shop's wall-clock, so an admin in
+// another time zone saw another day's bookings, with no error anywhere. From
+// Brazil the shop in Auckland is 16 hours ahead, so for most of the day the
+// card counted yesterday's appointments. The getter also never re-read the
+// clock: a dashboard left open overnight kept showing yesterday until the
+// data happened to change. It lives here because the clock needs an interval,
+// and an interval belongs to a component, which stops it on unmount. A global
+// store would keep it running, on the server too.
+const now = useNow({ interval: 60_000 })
+const today = computed(() => shopDate(shopTimeZone, now.value))
+const todayItems = computed(() =>
+  appointments.value.filter((a) => a.scheduledFor.slice(0, 10) === today.value),
+)
 
 // ── Analytics (revenue + top performers) ────────────────────────────────────
 
@@ -54,7 +73,8 @@ async function refreshReports(): Promise<void> {
 const isOpen = ref<boolean | null>(null)
 
 async function refreshOpenStatus(): Promise<void> {
-  isOpen.value = await scheduleStore.checkIsOpen(new Date().toISOString())
+  // Shop wall-clock, not an instant — see the note in IsOpenBanner.vue.
+  isOpen.value = await scheduleStore.checkIsOpen(zonedNowWallClock(shopTimeZone))
 }
 
 // ── Today's appointments — sorted by scheduledFor ASC ──────────────────────
@@ -87,62 +107,32 @@ function fmtDate(iso: string): string {
   return dayjs(iso).format('MMM DD, YYYY')
 }
 
-// Maps a numeric status to its badge + label, mirroring StatusBadge but inline
-// so the dashboard renders without an extra component round-trip.
-function statusBadge(status: Appointment['status']): { cls: string; label: string } {
-  switch (status) {
-    case 0:
-      return { cls: 'badge-blue', label: 'Scheduled' }
-    case 1:
-      return { cls: 'badge-yellow', label: 'On Going' }
-    case 2:
-      return { cls: 'badge-green', label: 'Completed' }
-    case 3:
-      return { cls: 'badge-gray', label: 'Cancelled' }
-    default:
-      return { cls: 'badge-red', label: 'Deleted' }
-  }
-}
-
 // ── Lifecycle ──────────────────────────────────────────────────────────────
 
-let unsubAppointments: (() => void) | null = null
-let unsubWorkers: (() => void) | null = null
-let unsubCustomers: (() => void) | null = null
-let unsubReports: (() => void) | null = null
-let unsubSchedule: (() => void) | null = null
+// Real-time KPI updates: when appointments/workers/customers change, the
+// stores fetchAll() automatically and the computeds refresh.
+useRealtimePage(() => appointmentsStore.subscribeRealtime())
+useRealtimePage(() => workersStore.subscribeRealtime())
+useRealtimePage(() => customersStore.subscribeRealtime())
 
-onMounted(async () => {
-  await Promise.all([
+// A completed/cancelled appointment changes revenue even when the appointment
+// list's composition doesn't otherwise need reloading, so this subscribes on
+// its own rather than piggybacking on a store.
+useRealtimePage(() => onAppointmentsChanged(refreshReports))
+
+// The Shop Open/Closed badge is derived from a one-off checkIsOpen() call, not
+// store state, so it goes stale the same way revenue did until another admin's
+// schedule/closure edit is reflected here too.
+useRealtimePage(() => onScheduleChanged(refreshOpenStatus))
+
+onMounted(() => {
+  void Promise.all([
     appointmentsStore.fetchAll(),
     workersStore.fetchAll(),
     customersStore.fetchAll(),
     refreshOpenStatus(),
+    refreshReports(),
   ])
-  // Real-time KPI updates: when appointments/workers/customers change,
-  // the stores fetchAll() automatically; computeds refresh.
-  unsubAppointments = appointmentsStore.subscribeRealtime()
-  unsubWorkers = workersStore.subscribeRealtime()
-  unsubCustomers = customersStore.subscribeRealtime()
-
-  await refreshReports()
-  // A completed/cancelled appointment changes revenue even when the
-  // appointment list's composition doesn't otherwise need reloading, so
-  // this subscribes on its own rather than piggybacking on a store.
-  unsubReports = onAppointmentsChanged(refreshReports)
-
-  // The Shop Open/Closed badge is derived from a one-off checkIsOpen() call,
-  // not store state, so it goes stale the same way revenue did until another
-  // admin's schedule/closure edit is reflected here too.
-  unsubSchedule = onScheduleChanged(refreshOpenStatus)
-})
-
-onUnmounted(() => {
-  unsubAppointments?.()
-  unsubWorkers?.()
-  unsubCustomers?.()
-  unsubReports?.()
-  unsubSchedule?.()
 })
 </script>
 
@@ -293,7 +283,7 @@ onUnmounted(() => {
               <td class="text-primary">{{ a.customerName }}</td>
               <td class="text-secondary">{{ a.workerName }}</td>
               <td class="text-secondary">{{ a.serviceName }}</td>
-              <td><span class="badge" :class="statusBadge(a.status).cls">{{ statusBadge(a.status).label }}</span></td>
+              <td><AppointmentsStatusBadge :status="a.status" /></td>
             </tr>
           </tbody>
         </table>
@@ -321,7 +311,7 @@ onUnmounted(() => {
               <td class="text-primary">{{ a.customerName }}</td>
               <td class="text-secondary">{{ a.serviceName }}</td>
               <td class="text-secondary font-mono text-sm">{{ fmtDate(a.createdAt) }}</td>
-              <td><span class="badge" :class="statusBadge(a.status).cls">{{ statusBadge(a.status).label }}</span></td>
+              <td><AppointmentsStatusBadge :status="a.status" /></td>
             </tr>
           </tbody>
         </table>

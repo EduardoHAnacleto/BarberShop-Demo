@@ -1,5 +1,6 @@
 // Unit tests for stores/services.ts.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { NOT_A_LIST_MESSAGE } from '~/utils/expectList'
 import { setActivePinia, createPinia } from 'pinia'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
 import type { Service } from '~/types'
@@ -48,6 +49,17 @@ beforeEach(() => {
 })
 
 describe('services store — fetchAll()', () => {
+  // Through useResourceCrud, which services, workers and customers share.
+  it('reports a 200 that is not a list as an error instead of an empty table', async () => {
+    mockApiAll.mockResolvedValueOnce({ message: 'blocked by gateway' })
+
+    const store = useServicesStore()
+    await store.fetchAll()
+
+    expect(store.error).toBe(NOT_A_LIST_MESSAGE)
+    expect(store.items).toEqual([])
+  })
+
   it('populates items on success', async () => {
     mockApiAll.mockResolvedValueOnce([makeService({ id: 1 }), makeService({ id: 2 })])
 

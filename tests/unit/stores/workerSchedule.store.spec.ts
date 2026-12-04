@@ -155,4 +155,65 @@ describe('workerSchedule store — subscribeRealtime()', () => {
 
     expect(mockGetByWorker).not.toHaveBeenCalled()
   })
+
+  // ── Spinner ownership ───────────────────────────────────────────────────────
+
+  describe('loading flag across overlapping fetches', () => {
+    it('clears loading when a silent refetch overtakes the visible one', async () => {
+      // The real sequence after saving an override: the hub push calls
+      // fetchByWorker (which shows the skeleton), and upsert's own
+      // refetchSilently starts right behind it. Both used to share one
+      // counter, so fetchByWorker found itself superseded, returned early and
+      // never cleared `loading` — the data arrived but the table stayed on
+      // the skeleton, which read as the row having vanished.
+      let releaseVisible!: (v: unknown) => void
+      mockGetByWorker.mockImplementationOnce(
+        () => new Promise((r) => { releaseVisible = r }),
+      )
+      mockUpsert.mockResolvedValue({})
+      mockGetByWorker.mockResolvedValueOnce([
+        { id: 1, workerId: 1, dayOfWeek: 1, isOpen: true },
+      ])
+
+      const store = useWorkerScheduleStore()
+
+      const visible = store.fetchByWorker(1)
+      expect(store.loading).toBe(true)
+
+      // The save lands while the first request is still open.
+      await store.upsert(1, 1, { isOpen: true })
+
+      // The superseded visible fetch resolves last.
+      releaseVisible([])
+      await visible
+
+      expect(store.loading).toBe(false)
+      expect(store.overrides).toHaveLength(1)
+    })
+
+    it('a stale visible fetch does not clear a newer spinner', async () => {
+      let releaseFirst!: (v: unknown) => void
+      mockGetByWorker.mockImplementationOnce(
+        () => new Promise((r) => { releaseFirst = r }),
+      )
+      let releaseSecond!: (v: unknown) => void
+      mockGetByWorker.mockImplementationOnce(
+        () => new Promise((r) => { releaseSecond = r }),
+      )
+
+      const store = useWorkerScheduleStore()
+
+      const first = store.fetchByWorker(1)
+      const second = store.fetchByWorker(2)
+
+      releaseFirst([])
+      await first
+      // Worker 2 is still loading; worker 1 finishing must not say otherwise.
+      expect(store.loading).toBe(true)
+
+      releaseSecond([])
+      await second
+      expect(store.loading).toBe(false)
+    })
+  })
 })

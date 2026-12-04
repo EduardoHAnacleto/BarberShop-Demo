@@ -16,13 +16,13 @@ const { needRefresh, updateServiceWorker } = useRegisterSW()
              shadow-lg"
       role="alert"
     >
-      <span>A new version is available.</span>
+      <span>{{ $t('common.updateAvailable') }}</span>
       <button
         class="shrink-0 px-3 py-1 rounded bg-obsidian-950/15 hover:bg-obsidian-950/25
                transition-colors font-semibold"
         @click="updateServiceWorker()"
       >
-        Update now
+        {{ $t('common.updateNow') }}
       </button>
     </div>
   </Transition>

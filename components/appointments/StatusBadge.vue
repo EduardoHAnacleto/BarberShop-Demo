@@ -5,17 +5,24 @@ import { AppointmentStatus } from '~/types'
 // The numeric status value from the Appointment record.
 const props = defineProps<{ status: AppointmentStatus }>()
 
-// Badge class and label keyed by status value.
-const config: Record<AppointmentStatus, { cls: string; label: string }> = {
-  [AppointmentStatus.Scheduled]: { cls: 'badge-blue', label: 'Scheduled' },
-  [AppointmentStatus.OnGoing]: { cls: 'badge-yellow', label: 'On Going' },
-  [AppointmentStatus.Completed]: { cls: 'badge-green', label: 'Completed' },
-  [AppointmentStatus.Cancelled]: { cls: 'badge-gray', label: 'Cancelled' },
-  [AppointmentStatus.Deleted]: { cls: 'badge-red', label: 'Deleted' },
+const { t } = useI18n()
+
+// Badge class and translation key, keyed by status value.
+const config: Record<AppointmentStatus, { cls: string; key: string }> = {
+  [AppointmentStatus.Scheduled]: { cls: 'badge-blue', key: 'appointmentStatus.scheduled' },
+  [AppointmentStatus.OnGoing]: { cls: 'badge-yellow', key: 'appointmentStatus.onGoing' },
+  [AppointmentStatus.Completed]: { cls: 'badge-green', key: 'appointmentStatus.completed' },
+  [AppointmentStatus.Cancelled]: { cls: 'badge-gray', key: 'appointmentStatus.cancelled' },
+  [AppointmentStatus.Deleted]: { cls: 'badge-red', key: 'appointmentStatus.deleted' },
 }
 
 // Resolves the config entry; falls back gracefully for unknown values.
-const current = computed(() => config[props.status] ?? { cls: 'badge-gray', label: 'Unknown' })
+const current = computed(() => {
+  const entry = config[props.status]
+  return entry
+    ? { cls: entry.cls, label: t(entry.key) }
+    : { cls: 'badge-gray', label: t('appointmentStatus.unknown') }
+})
 </script>
 
 <template>

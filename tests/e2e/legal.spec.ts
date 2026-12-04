@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect } from './fixtures'
 
 // Legal pages (sprint12072026license §3): the privacy policy and terms of
 // service must render server-side in both locales and be reachable from the

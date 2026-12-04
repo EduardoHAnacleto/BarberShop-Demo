@@ -1,13 +1,15 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { isInDateRange, byProximityToNow } from '~/utils/appointmentFilters'
 
-// Pin "now" to a known Wednesday: 2025-06-11T10:00:00 local time.
-// Using a non-Z ISO string so new Date() treats it as local time (same as production code).
-const FIXED_NOW = new Date('2025-06-11T10:00:00')
+// "Now" on the shop's clock: a known Wednesday, 2025-06-11 10:00. Passed in as
+// the shop's wall-clock string, the same format as scheduledFor.
+const SHOP_NOW = '2025-06-11T10:00:00'
 
+// The browser's clock is pinned somewhere else entirely, so any read of it in
+// place of SHOP_NOW shows up as a wrong answer rather than passing by luck.
 beforeEach(() => {
   vi.useFakeTimers()
-  vi.setSystemTime(FIXED_NOW)
+  vi.setSystemTime(new Date('2031-02-17T03:00:00Z'))
 })
 
 afterEach(() => {
@@ -18,58 +20,90 @@ afterEach(() => {
 
 describe('isInDateRange', () => {
   it('returns true for any date when filter is "all"', () => {
-    expect(isInDateRange('1990-01-01T00:00:00', 'all')).toBe(true)
-    expect(isInDateRange('2099-12-31T23:59:59', 'all')).toBe(true)
+    expect(isInDateRange('1990-01-01T00:00:00', 'all', SHOP_NOW)).toBe(true)
+    expect(isInDateRange('2099-12-31T23:59:59', 'all', SHOP_NOW)).toBe(true)
   })
 
   describe('day filter', () => {
     it('returns true for a date on the same calendar day', () => {
-      expect(isInDateRange('2025-06-11T08:30:00', 'day')).toBe(true)
+      expect(isInDateRange('2025-06-11T08:30:00', 'day', SHOP_NOW)).toBe(true)
+      expect(isInDateRange('2025-06-11T23:59:59', 'day', SHOP_NOW)).toBe(true)
     })
 
     it('returns false for a date on a different day', () => {
-      expect(isInDateRange('2025-06-10T23:59:59', 'day')).toBe(false)
-      expect(isInDateRange('2025-06-12T00:00:00', 'day')).toBe(false)
+      expect(isInDateRange('2025-06-10T23:59:59', 'day', SHOP_NOW)).toBe(false)
+      expect(isInDateRange('2025-06-12T00:00:00', 'day', SHOP_NOW)).toBe(false)
+    })
+
+    it("follows the shop's day, not the browser's", () => {
+      // Half past midnight in the shop: today is the 12th there, whatever
+      // date the device shows.
+      const justAfterMidnight = '2025-06-12T00:30:00'
+      expect(isInDateRange('2025-06-12T09:00:00', 'day', justAfterMidnight)).toBe(true)
+      expect(isInDateRange('2025-06-11T17:00:00', 'day', justAfterMidnight)).toBe(false)
     })
   })
 
   describe('week filter (week starts Sunday)', () => {
-    // FIXED_NOW is Wednesday 2025-06-11; the week is Sun 2025-06-08 → Sat 2025-06-14.
+    // SHOP_NOW is Wednesday 2025-06-11; the week is Sun 2025-06-08 → Sat 2025-06-14.
     it('returns true for a date in the current week', () => {
-      expect(isInDateRange('2025-06-08T00:00:00', 'week')).toBe(true) // Sunday
-      expect(isInDateRange('2025-06-11T10:00:00', 'week')).toBe(true) // Wednesday (today)
-      expect(isInDateRange('2025-06-14T23:59:59', 'week')).toBe(true) // Saturday end
+      expect(isInDateRange('2025-06-08T00:00:00', 'week', SHOP_NOW)).toBe(true) // Sunday
+      expect(isInDateRange('2025-06-11T10:00:00', 'week', SHOP_NOW)).toBe(true) // Wednesday (today)
+      expect(isInDateRange('2025-06-14T23:59:59', 'week', SHOP_NOW)).toBe(true) // Saturday end
     })
 
     it('returns false for a date outside the current week', () => {
-      expect(isInDateRange('2025-06-07T23:59:59', 'week')).toBe(false) // last Saturday
-      expect(isInDateRange('2025-06-15T00:00:00', 'week')).toBe(false) // next Sunday
+      expect(isInDateRange('2025-06-07T23:59:59', 'week', SHOP_NOW)).toBe(false) // last Saturday
+      expect(isInDateRange('2025-06-15T00:00:00', 'week', SHOP_NOW)).toBe(false) // next Sunday
+    })
+
+    it('spans a change of month and year', () => {
+      // Thursday 2026-01-01: the week is Sun 2025-12-28 → Sat 2026-01-03.
+      const newYear = '2026-01-01T09:00:00'
+      expect(isInDateRange('2025-12-28T09:00:00', 'week', newYear)).toBe(true)
+      expect(isInDateRange('2026-01-03T17:00:00', 'week', newYear)).toBe(true)
+      expect(isInDateRange('2025-12-27T17:00:00', 'week', newYear)).toBe(false)
+      expect(isInDateRange('2026-01-04T09:00:00', 'week', newYear)).toBe(false)
+    })
+
+    it('starts on the Sunday itself when today is Sunday', () => {
+      const sunday = '2025-06-15T08:00:00'
+      expect(isInDateRange('2025-06-15T09:00:00', 'week', sunday)).toBe(true)
+      expect(isInDateRange('2025-06-21T17:00:00', 'week', sunday)).toBe(true)
+      expect(isInDateRange('2025-06-14T17:00:00', 'week', sunday)).toBe(false)
     })
   })
 
   describe('month filter', () => {
     it('returns true for a date in the same calendar month', () => {
-      expect(isInDateRange('2025-06-01T00:00:00', 'month')).toBe(true)
-      expect(isInDateRange('2025-06-30T23:59:59', 'month')).toBe(true)
+      expect(isInDateRange('2025-06-01T00:00:00', 'month', SHOP_NOW)).toBe(true)
+      expect(isInDateRange('2025-06-30T23:59:59', 'month', SHOP_NOW)).toBe(true)
     })
 
     it('returns false for a date in a different month or year', () => {
-      expect(isInDateRange('2025-05-31T23:59:59', 'month')).toBe(false)
-      expect(isInDateRange('2025-07-01T00:00:00', 'month')).toBe(false)
-      expect(isInDateRange('2024-06-11T10:00:00', 'month')).toBe(false)
+      expect(isInDateRange('2025-05-31T23:59:59', 'month', SHOP_NOW)).toBe(false)
+      expect(isInDateRange('2025-07-01T00:00:00', 'month', SHOP_NOW)).toBe(false)
+      expect(isInDateRange('2024-06-11T10:00:00', 'month', SHOP_NOW)).toBe(false)
     })
   })
 
   describe('year filter', () => {
     it('returns true for a date in the same calendar year', () => {
-      expect(isInDateRange('2025-01-01T00:00:00', 'year')).toBe(true)
-      expect(isInDateRange('2025-12-31T23:59:59', 'year')).toBe(true)
+      expect(isInDateRange('2025-01-01T00:00:00', 'year', SHOP_NOW)).toBe(true)
+      expect(isInDateRange('2025-12-31T23:59:59', 'year', SHOP_NOW)).toBe(true)
     })
 
     it('returns false for a date in a different year', () => {
-      expect(isInDateRange('2024-12-31T23:59:59', 'year')).toBe(false)
-      expect(isInDateRange('2026-01-01T00:00:00', 'year')).toBe(false)
+      expect(isInDateRange('2024-12-31T23:59:59', 'year', SHOP_NOW)).toBe(false)
+      expect(isInDateRange('2026-01-01T00:00:00', 'year', SHOP_NOW)).toBe(false)
     })
+  })
+
+  it('excludes a malformed time from every period rather than guessing', () => {
+    for (const filter of ['day', 'week', 'month', 'year'] as const) {
+      expect(isInDateRange('', filter, SHOP_NOW)).toBe(false)
+      expect(isInDateRange('not a date', filter, SHOP_NOW)).toBe(false)
+    }
   })
 })
 

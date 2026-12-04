@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { MIN_PASSWORD_LENGTH } from '~/utils/validation'
 // Reset-password landing page. Reads the token from the query string (the
 // link sent by the forgot-password email) and submits a new password.
 definePageMeta({ layout: 'default' })
@@ -21,8 +22,8 @@ const passwordsMismatch = computed(
 )
 
 async function handleSubmit(): Promise<void> {
-  if (newPassword.value.length < 8) {
-    toast.error(t('resetPassword.tooShort'))
+  if (newPassword.value.length < MIN_PASSWORD_LENGTH) {
+    toast.error(t('resetPassword.tooShort', { min: MIN_PASSWORD_LENGTH }))
     return
   }
   if (newPassword.value !== confirmPassword.value) {
@@ -36,8 +37,7 @@ async function handleSubmit(): Promise<void> {
     toast.success(t('resetPassword.successToast'))
     await router.push('/login')
   } catch (err: unknown) {
-    const msg = (err as { response?: { data?: string } }).response?.data ?? t('resetPassword.failed')
-    toast.error(typeof msg === 'string' ? msg : t('resetPassword.failed'))
+    toast.error(apiErrorMessage(err, t('resetPassword.failed')))
   } finally {
     submitting.value = false
   }

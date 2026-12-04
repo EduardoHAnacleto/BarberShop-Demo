@@ -3,6 +3,8 @@
 // level, verifying the full stack from store → API → UI.
 import { describe, it, expect, vi, beforeAll, afterEach, afterAll } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { createI18n } from 'vue-i18n'
+import en from '~/i18n/locales/en.json'
 import { createPinia, setActivePinia } from 'pinia'
 import { setupServer } from 'msw/node'
 import { http, HttpResponse } from 'msw'
@@ -76,7 +78,11 @@ afterAll(() => server.close())
 async function mountPage() {
   setActivePinia(createPinia())
   const { default: Page } = await import('~/pages/admin/appointments.vue')
-  const wrapper = mount(Page, { global: { plugins: [createPinia()] } })
+  // Real i18n, matching the app: shared components (UiModal, UiConfirmDialog,
+  // UiErrorState) render localised labels, and a stub would let a missing key
+  // pass unnoticed.
+  const i18n = createI18n({ legacy: false, locale: 'en', messages: { en, 'pt-BR': en } })
+  const wrapper = mount(Page, { global: { plugins: [createPinia(), i18n] } })
   // Allow onMounted fetch to settle.
   await new Promise((r) => setTimeout(r, 100))
   await wrapper.vm.$nextTick()

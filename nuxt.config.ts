@@ -39,6 +39,9 @@ export default defineNuxtConfig({
   // First-party modules required by Sprint 1 onward.
   modules: [
     '@nuxtjs/tailwindcss',
+    // After Tailwind: it resolves fonts from the CSS Tailwind generates, and a
+    // family it never sees there is silently left to the system font.
+    '@nuxt/fonts',
     '@pinia/nuxt',
     '@vueuse/nuxt',
     '@nuxtjs/color-mode',
@@ -111,9 +114,24 @@ export default defineNuxtConfig({
       shopEmail: 'info@barbershop.com',
       shopLat: '-36.8682',
       shopLng: '174.7620',
+      // IANA timezone the shop's opening hours and appointment times are
+      // expressed in. The API stores ScheduledFor as a naive wall-clock value,
+      // so the frontend needs to know which clock that is: without it, a client
+      // (or owner) in a different zone gets .ics files and open/closed banners
+      // shifted by the offset between their browser and the shop.
+      shopTimeZone: 'Pacific/Auckland',
       // Optional Google Maps Embed API key (NUXT_PUBLIC_GOOGLE_MAPS_API_KEY).
       // Without it, a no-key embed URL is used (suitable for development).
       googleMapsApiKey: '',
+      // Sentry DSN, resolved at Nitro startup from NUXT_PUBLIC_SENTRY_DSN
+      // (Nuxt maps the trailing _SENTRY_DSN onto this nested `sentry.dsn` key).
+      // It MUST live here rather than being read via import.meta.env: Vite only
+      // inlines env vars matching its envPrefix (`VITE_`), so a bare SENTRY_DSN
+      // compiled to `void 0` in the client bundle and silently disabled error
+      // reporting no matter how the environment was configured.
+      sentry: {
+        dsn: '',
+      },
     },
   },
 
@@ -134,6 +152,88 @@ export default defineNuxtConfig({
   },
 
   // Global CSS that defines the design system (S1.2 will populate this).
+  // Pre-compress the built assets so the Nitro server can serve them
+  // compressed on its own.
+  //
+  // nginx now gzips everything in front of this (see nginx/nginx.conf), which
+  // is what production visitors go through — but not everything does. The CI
+  // Lighthouse job serves `nuxt preview` and measures it directly, with no
+  // proxy in the picture, so without this it keeps scoring an uncompressed
+  // build and the performance gate reports a problem that production does not
+  // have. It is also the fallback for any deployment that puts something other
+  // than this nginx in front, or nothing at all.
+  //
+  // Build-time, so there is no per-request CPU cost: .gz and .br files are
+  // written next to each asset and served when the client accepts them.
+  nitro: {
+    compressPublicAssets: { gzip: true, brotli: true },
+  },
+
+  // Self-hosted web fonts.
+  //
+  // They came from a Google Fonts stylesheet in <head>, which was the single
+  // biggest render-blocking cost on the landing page: 1.3 KB of CSS holding
+  // first paint for about a second. The bytes were never the problem — the
+  // connection chain was. DNS, TCP and TLS to fonts.googleapis.com before
+  // anything could paint, then a second origin, fonts.gstatic.com, for the
+  // files that stylesheet named. @nuxt/fonts downloads the same files at build
+  // time and serves them from this origin, so neither connection happens, and
+  // no visitor's address is sent to Google to fetch a typeface.
+  //
+  // It also generates metric-adjusted fallbacks (fontaine): Georgia and the
+  // system sans are resized to match Playfair Display and DM Sans, so the swap
+  // from fallback to web font does not shift the layout.
+  fonts: {
+    defaults: {
+      // Upright only. The old request asked for Playfair Display 400 italic,
+      // which nothing renders — the one italic class in the app is
+      // `not-italic`.
+      styles: ['normal'],
+      // Every subset, each behind a unicode-range so the browser downloads one
+      // only when the text on the page needs it — which is how the Google
+      // stylesheet behaved. That matters for typed names as much as for the two
+      // UI locales: a shop in Aotearoa will have Māori names with macrons,
+      // which live in latin-ext.
+      //
+      // Latin is listed FIRST, and the order is load-bearing. This version of
+      // the module preloads exactly one face per family — the first one it
+      // resolves — and faces come out in subset order. The module's default
+      // list puts latin-ext ahead of latin, so it preloaded a 17.8 KB file no
+      // English or Portuguese page uses, while the latin face that every page
+      // does use went unpreloaded.
+      subsets: ['latin', 'latin-ext', 'vietnamese', 'cyrillic', 'cyrillic-ext', 'greek', 'greek-ext'],
+    },
+    families: [
+      // Resolved from Fontsource, not Google, for the shape of what each
+      // returns — the files are the same OFL fonts either way.
+      //
+      // The Google provider in this version (@nuxt/fonts 0.11.4, the last one
+      // that runs on Nuxt 3) queries Google twice, with a modern user agent
+      // and an ancient one, and emits both answers. The variable woff2 faces
+      // came out with no font-weight, the legacy .woff ones with explicit
+      // weights — and the browser's font matching picks the exact-weight face,
+      // so it downloaded the .woff every time. Measured on the landing page:
+      // about 170 KB of fonts, against roughly 90 KB from Google directly.
+      // Fontsource returns woff2 only, with the variable face's full weight
+      // range declared, so the variable file is the one that matches.
+      //
+      // Preloaded, because headings and body text are the first paint.
+      { name: 'Playfair Display', provider: 'fontsource', weights: ['400 700'], preload: true },
+      { name: 'DM Sans', provider: 'fontsource', weights: ['300 500'], preload: true },
+      // Not preloaded: prices and times, small, and a preload competes for the
+      // same bandwidth as the two above.
+      { name: 'DM Mono', provider: 'fontsource', weights: [400, 500] },
+    ],
+  },
+
+  // Tailwind comes from global.css alone, which carries its own @tailwind
+  // directives. Left to its default, @nuxtjs/tailwindcss also injects a
+  // stylesheet of its own when assets/css/tailwind.css does not exist, and
+  // every page then inlined Tailwind twice: about 29 KB more HTML, with each
+  // of the font's @font-face rules repeated. The extra copy decided nothing:
+  // it came first, and global.css, later, wins every tie.
+  tailwindcss: { cssPath: false },
+
   css: ['~/assets/css/global.css'],
 
   // Document head: charset, viewport, theme color, manifest link, the three
@@ -152,19 +252,14 @@ export default defineNuxtConfig({
       ],
       link: [
         { rel: 'manifest', href: '/manifest.json' },
-        { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
-        { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' },
-        {
-          rel: 'stylesheet',
-          href:
-            'https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,600;0,700;1,400&family=DM+Sans:wght@300;400;500&family=DM+Mono:wght@400;500&display=swap',
-        },
+        // No Google Fonts stylesheet: the fonts are self-hosted by @nuxt/fonts,
+        // configured under `fonts` below.
       ],
-      script: [
-        // Google Identity Services SDK — async + defer so it does not block
-        // first paint; the /login page initialises it on mount.
-        { src: 'https://accounts.google.com/gsi/client', async: true, defer: true },
-      ],
+      // No global scripts. Google Identity Services used to be injected here,
+      // so every page downloaded 96 KB of it — 81 KB never run, measured on the
+      // landing page — including pages with no sign-in and deployments with no
+      // Google client ID. pages/login.vue now loads it, and only when Google
+      // sign-in is configured. See utils/googleSignIn.ts.
     },
     // Page-level fade transition (defined in global.css under @layer components).
     pageTransition: { name: 'page', mode: 'out-in' },
@@ -186,11 +281,39 @@ export default defineNuxtConfig({
         if (devIndex !== -1) pages.splice(devIndex, 1)
       }
     },
+
+    // No <link rel="prefetch"> for the Sentry SDK. Nuxt adds one for every
+    // chunk the entry imports dynamically, and plugins/sentry.client.ts imports
+    // the SDK dynamically precisely so it is not fetched while the page loads:
+    // the hint would fetch its 127 KB (brotli) then anyway, competing with the
+    // page's own requests on a slow connection. The plugin fetches it itself,
+    // after load. Only chunks nothing but Sentry reaches lose the hint; a chunk
+    // that other code also imports keeps it.
+    'build:manifest'(manifest) {
+      const isSentry = (key: string): boolean =>
+        /(^|\/)node_modules\/@sentry(-internal)?\//.test(manifest[key]?.src ?? key)
+      const reach = (key: string, into: Set<string>): void => {
+        if (into.has(key) || !manifest[key]) return
+        into.add(key)
+        for (const dep of manifest[key].imports ?? []) reach(dep, into)
+      }
+      const fromSentry = new Set<string>()
+      const fromEverythingElse = new Set<string>()
+      for (const [key, chunk] of Object.entries(manifest)) {
+        if (!chunk.isEntry && !chunk.isDynamicEntry) continue
+        reach(key, isSentry(key) ? fromSentry : fromEverythingElse)
+      }
+      for (const key of fromSentry) {
+        if (!fromEverythingElse.has(key)) manifest[key]!.prefetch = false
+      }
+    },
   },
 
   // ── Sentry (S8.4) ──────────────────────────────────────────────────────────
-  // Build-time Sentry module options. Runtime config (DSN, integrations) lives
-  // in sentry.client.config.ts which is auto-loaded by @sentry/nuxt/module.
+  // Build-time Sentry module options. The browser SDK is started by
+  // plugins/sentry.client.ts, after the page has loaded: there is
+  // deliberately no sentry.client.config.ts, because when that file exists
+  // the module puts the whole SDK in every page's entry chunk.
   sentry: {
     // Source map upload is disabled until a Sentry org/project is configured.
     // Set SENTRY_AUTH_TOKEN + sourceMapsUploadOptions to enable.
@@ -219,14 +342,55 @@ export default defineNuxtConfig({
       ],
     },
     workbox: {
-      // Strategy for Google Fonts: cache-first, 1-year TTL.
+      // Declared explicitly to switch the module's default off. @vite-pwa/nuxt
+      // sets navigateFallback to "/" unless the key is present, which emits
+      // `new NavigationRoute(createHandlerBoundToURL("/"))` — a handler that
+      // serves "/" *from the precache*. This app is server-rendered, so its
+      // HTML is not a build artifact and never enters the precache manifest
+      // (which holds only latest.json, a build meta file and the manifest).
+      // Every offline navigation therefore resolved to nothing and the app
+      // showed a blank page, despite shipping as an installable PWA.
+      navigateFallback: undefined,
+
       runtimeCaching: [
+        // Documents, so a page that has been visited once opens offline.
+        // NetworkFirst keeps the live site authoritative: the cache is only
+        // consulted when the network fails or stalls past the timeout.
+        //
+        // Limited to the public pages. /admin, /worker and /my are
+        // ssr:false — their HTML is an empty shell carrying no data — but
+        // caching authenticated documents on a shared machine is the kind of
+        // thing that only looks harmless until it isn't, and nothing offline
+        // works there anyway without the API.
+        //
+        // With their locale prefixes too: /pt-BR/admin and /en/my are the same
+        // portals, and the routeRules above already list them, but this test
+        // used to match only the bare paths. And never /reset-password: its URL
+        // carries the one-time token, which would sit in the cache as a key.
         {
-          urlPattern: /^https:\/\/fonts\.(googleapis|gstatic)\.com\/.*/i,
+          urlPattern: ({ request, url }) =>
+            request.mode === 'navigate'
+            && !/^\/(?:(?:pt-BR|en)\/)?(?:admin|worker|my|reset-password)(?:\/|$)/.test(url.pathname),
+          handler: 'NetworkFirst',
+          options: {
+            cacheName: 'pages',
+            networkTimeoutSeconds: 3,
+            expiration: { maxEntries: 20, maxAgeSeconds: 60 * 60 * 24 },
+            cacheableResponse: { statuses: [200] },
+          },
+        },
+        // Web fonts: cache-first, one year. Self-hosted under /_fonts/ by
+        // @nuxt/fonts — this rule used to match fonts.googleapis.com and
+        // fonts.gstatic.com, which nothing requests any more, and it is what
+        // gave the fonts offline support: .woff2 is not in the precache, whose
+        // default glob is js, css and html. The file names are content
+        // hashes, so a cached copy can never be stale.
+        {
+          urlPattern: /\/_fonts\/.+\.(?:woff2?|ttf|otf)$/i,
           handler: 'CacheFirst',
           options: {
-            cacheName: 'google-fonts',
-            expiration: { maxAgeSeconds: 60 * 60 * 24 * 365 },
+            cacheName: 'fonts',
+            expiration: { maxEntries: 30, maxAgeSeconds: 60 * 60 * 24 * 365 },
           },
         },
         // Strategy for static images: cache-first, 50 entries max.
@@ -238,12 +402,31 @@ export default defineNuxtConfig({
             expiration: { maxEntries: 50, maxAgeSeconds: 60 * 60 * 24 * 30 },
           },
         },
-        // Services and workers lists: stale-while-revalidate, 5-minute TTL.
+        // Services and workers lists. NetworkFirst, not StaleWhileRevalidate:
+        // SWR answers from cache and refreshes behind the request, so the
+        // admin tables showed the list as it was up to five minutes ago. An
+        // operator would create a service, get the success toast, and not see
+        // the row — the write had landed, the view was serving a stale copy.
+        //
+        // The review looked at caching these two routes and cleared them, but
+        // on authorization grounds (both are AllowAnonymous and do not vary by
+        // role). Staleness after a write was never the question asked.
+        //
+        // NetworkFirst keeps the offline benefit for the booking flow — the
+        // cache still answers when the network does not — while anyone online
+        // sees what they just did.
+        //
+        // Services only. The workers list now depends on who asks: an admin
+        // gets each barber's personal details, everyone else only the public
+        // fields. A cache keyed by URL alone would hand the admin's copy to
+        // the next visitor on a shared browser whenever the network was slow
+        // or down, which would undo that protection.
         {
-          urlPattern: /\/api\/(services|workers)\/all/i,
-          handler: 'StaleWhileRevalidate',
+          urlPattern: /\/api\/services\/all/i,
+          handler: 'NetworkFirst',
           options: {
             cacheName: 'api-static',
+            networkTimeoutSeconds: 3,
             expiration: { maxAgeSeconds: 60 * 5 },
           },
         },
