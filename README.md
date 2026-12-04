@@ -68,7 +68,7 @@ BarberShop/
 ├── BarberShop.Application/     # Use cases, interfaces, DTOs, services
 ├── BarberShop.Infrastructure/  # EF Core, Redis, repositories, UoW
 ├── BarberShop.API/             # Controllers, hubs, middleware, Program.cs
-└── BarberShop.Tests/           # xUnit unit tests (~60 tests)
+└── BarberShop.Tests/           # xUnit tests (700+)
 ```
 
 **Patterns & practices:**
@@ -162,6 +162,30 @@ docker compose down -v     # stop containers + delete database data
 
 ---
 
+## 🤖 AI-Assisted Development
+
+This project was developed with assistance from AI-powered development tools to improve productivity and development efficiency.
+
+AI was used to assist with:
+
+- Code generation
+- Refactoring suggestions
+- Bug investigation
+- API implementation
+- Code explanations
+- Development acceleration
+
+All architectural decisions, implementation validation and code reviews remained under developer supervision.
+
+---
+
+## 🔭 Future Improvements
+
+- JWT Refresh Tokens
+- Performance Optimisation
+
+---
+
 ## 📜 License
 
 **All rights reserved — source-available for evaluation.**
@@ -173,3 +197,31 @@ separate written agreement: the application is offered as a **rented, managed pe
 instance** (dedicated stack, domain, database and support).
 
 Licensing / rental inquiries: **eduardohanacleto@gmail.com**
+
+---
+
+## 👤 About
+
+Developed by **Eduardo Hipolito Anacleto**
+
+Full-Stack Software Developer
+
+🇳🇿 Auckland, New Zealand
+
+Master of Information Technology
+
+Bachelor of Information Systems
+
+Currently seeking Software Development opportunities throughout New Zealand.
+
+### Contact
+
+📧 eduardohanacleto@gmail.com
+
+💼 LinkedIn
+
+https://linkedin.com/in/eduardohipolitoanacleto
+
+🐙 GitHub
+
+https://github.com/EduardoHAnacleto
