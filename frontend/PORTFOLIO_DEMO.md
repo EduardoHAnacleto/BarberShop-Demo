@@ -24,15 +24,28 @@ After the build, the script also writes `.output/public/_headers` (Cloudflare):
 hub can embed the site, and removes the top-level `404.html` so Cloudflare
 serves the SPA for deep links such as `/admin/workers`.
 
-## Cloudflare (Pages or Workers static assets)
+The script also pins Nitro's `static` preset. Left to itself, Nitro picks a
+preset from the build environment: on Cloudflare Workers Builds that is
+`cloudflare-module`, which writes a redirect (`.wrangler/deploy/config.json`)
+sending `wrangler deploy` to a generated config whose server entry
+`nuxt generate` never builds.
+
+## Cloudflare (Workers static assets, or Pages)
+
+The hosted demo is a Worker with static assets only, built by Workers Builds:
 
 | Setting | Value |
 |---|---|
+| Worker name | `barbershop-demo` (must match `name` in `wrangler.jsonc`) |
 | Root directory | `frontend` |
 | Build command | `npx -y npm@11.13.0 ci && npm run generate:demo` |
-| Output directory | `.output/public` (inside `frontend`) |
-| Node version | 22 (`NODE_VERSION=22`) |
-| `SKIP_DEPENDENCY_INSTALL` | `1` |
+| Deploy command | `npx wrangler deploy` — uploads `.output/public` with the SPA fallback, as `wrangler.jsonc` says |
+| Node version | 22 (`NODE_VERSION=22`, a build variable) |
+| `SKIP_DEPENDENCY_INSTALL` | `1` (a build variable) |
+
+A Cloudflare Pages project builds it the same way, with `.output/public` as
+the output directory; Pages ignores `wrangler.jsonc`, which has no
+`pages_build_output_dir`.
 
 The lock file needs npm 11 (npm 10 aborts `npm ci` with "Missing:
 commander@13.1.0 from lock file" over an optional peer; the CI workflow and

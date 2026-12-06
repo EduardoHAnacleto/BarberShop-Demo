@@ -16,6 +16,11 @@ import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const env = { ...process.env, NUXT_PUBLIC_DEMO_MODE: 'true' }
+// Plain static files, whatever the host. Otherwise Nitro picks its preset from
+// the build environment (on Cloudflare Workers Builds, cloudflare-module), and
+// that preset points `wrangler deploy` at a generated config whose server entry
+// `nuxt generate` never builds, instead of frontend/wrangler.jsonc.
+env.NITRO_PRESET = 'static'
 // Google sign-in is off in the demo whatever the environment says.
 delete env.NUXT_PUBLIC_GOOGLE_CLIENT_ID
 
