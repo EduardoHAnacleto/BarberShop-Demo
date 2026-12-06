@@ -1,0 +1,13 @@
+// The Portfolio demo as a Cloudflare Worker with static assets (PORTFOLIO_DEMO.md).
+// Workers Builds runs the build command in `frontend`, then `npx wrangler deploy`
+// uploads the static site that `npm run generate:demo` leaves in .output/public,
+// with its _headers (frame-ancestors) applied as on Pages.
+{
+  "name": "barbershop-demo",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./.output/public",
+    // A static SPA: deep links such as /admin/workers get index.html with a 200.
+    "not_found_handling": "single-page-application"
+  }
+}

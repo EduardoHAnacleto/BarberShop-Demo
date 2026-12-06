@@ -10,6 +10,7 @@ yarn-error.log*
 .nitro
 .cache
 dist
+.wrangler
 
 # Local environment
 .env
