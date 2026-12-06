@@ -7,7 +7,9 @@ services:
     image: mcr.microsoft.com/mssql/server:2022-latest
     container_name: barbershop-sqlserver
     environment:
-      SA_PASSWORD: "BarberShop@2024"
+      # .env overrides both values (see .env.example). The defaults are there so
+      # this file still runs on its own, and say plainly they are not secrets.
+      SA_PASSWORD: "${SA_PASSWORD:-Local-Dev-Only-Change-Me-1}"
       ACCEPT_EULA: "Y"
       MSSQL_PID: "Express"
     # Loopback only, like the api port below. Published on every interface,
@@ -25,7 +27,7 @@ services:
           "/opt/mssql-tools18/bin/sqlcmd",
           "-S", "localhost",
           "-U", "sa",
-          "-P", "BarberShop@2024",
+          "-P", "${SA_PASSWORD:-Local-Dev-Only-Change-Me-1}",
           "-Q", "SELECT 1",
           "-C"
         ]
@@ -47,7 +49,7 @@ services:
       sqlserver:
         condition: service_healthy
     environment:
-      SA_PASSWORD: "BarberShop@2024"
+      SA_PASSWORD: "${SA_PASSWORD:-Local-Dev-Only-Change-Me-1}"
     # The schema is written inline so the recruiter does not need any extra
     # files on disk. It is a copy of database/schema.sql, and has to be kept
     # in step with it: the API maps every column it knows about, so a column
@@ -68,12 +70,12 @@ services:
       - |
         set -e
 
-        /opt/mssql-tools18/bin/sqlcmd -S sqlserver -U sa -P "BarberShop@2024" -C -b -l 30 -Q "
+        /opt/mssql-tools18/bin/sqlcmd -S sqlserver -U sa -P "${SA_PASSWORD:-Local-Dev-Only-Change-Me-1}" -C -b -l 30 -Q "
           IF NOT EXISTS (SELECT name FROM sys.databases WHERE name = 'barbershop')
             CREATE DATABASE barbershop;
         "
 
-        /opt/mssql-tools18/bin/sqlcmd -S sqlserver -U sa -P "BarberShop@2024" -d barbershop -C -b -l 30 -Q "
+        /opt/mssql-tools18/bin/sqlcmd -S sqlserver -U sa -P "${SA_PASSWORD:-Local-Dev-Only-Change-Me-1}" -d barbershop -C -b -l 30 -Q "
           SET QUOTED_IDENTIFIER ON;
 
           IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[dbo].[Services]') AND type = 'U')
@@ -422,9 +424,9 @@ services:
     environment:
       - ASPNETCORE_ENVIRONMENT=Production
       - ASPNETCORE_URLS=http://+:8080
-      - ConnectionStrings__DefaultConnection=Server=sqlserver;Database=barbershop;User Id=sa;Password=BarberShop@2024;TrustServerCertificate=True;
+      - ConnectionStrings__DefaultConnection=Server=sqlserver;Database=barbershop;User Id=sa;Password=${SA_PASSWORD:-Local-Dev-Only-Change-Me-1};TrustServerCertificate=True;
       - ConnectionStrings__Redis=redis:6379
-      - Jwt__Key=BarberShopSuperSecretKeyForProduction32Chars12
+      - Jwt__Key=${JWT_KEY:-local-dev-only-jwt-key-change-me-before-any-deploy}
       - Jwt__Issuer=BarberShop.API
       - Jwt__Audience=BarberShop.Client
       - Jwt__ExpiresInMinutes=60
