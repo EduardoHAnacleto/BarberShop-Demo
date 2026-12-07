@@ -7,10 +7,18 @@
 
 A production-ready barbershop appointment management REST API built with **ASP.NET Core 10**, following Clean Architecture principles.
 
+> **Try it live:** [eduardohaporthub.com/projects/barbershop](https://eduardohaporthub.com/projects/barbershop),
+> inside the portfolio hub, or on its own at
+> [barbershop.eduardohaporthub.com](https://barbershop.eduardohaporthub.com).
+> The *Demo logins* button signs in as the admin, a barber or a client in one
+> click. No setup needed.
+>
 > **Portfolio demo:** this repository holds the whole BarberShop — this API at
 > the root and the Nuxt front in [`frontend/`](frontend) — and runs as a
 > lightweight public demo: EF Core InMemory instead of SQL Server, seeded data
-> that resets every 6 h, shared demo logins.
+> that resets every 6 h, shared demo logins. Hosted, the front is static files
+> on Cloudflare Workers and the API runs on AWS Lightsail behind Cloudflare
+> Tunnel. To run it locally:
 > `docker compose -f docker-compose.demo.yml up -d --build` → site on
 > http://localhost:8180, API on http://localhost:5180/swagger.
 > See [PORTFOLIO_DEMO.md](PORTFOLIO_DEMO.md).
