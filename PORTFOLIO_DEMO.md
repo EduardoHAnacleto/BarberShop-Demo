@@ -2,6 +2,9 @@
 
 This repository is the whole BarberShop demo embedded in PortfolioHub: the
 ASP.NET Core API at the root and the Nuxt front in [`frontend/`](frontend).
+It is live at [barbershop.eduardohaporthub.com](https://barbershop.eduardohaporthub.com),
+and inside the hub at
+[eduardohaporthub.com/projects/barbershop](https://eduardohaporthub.com/projects/barbershop).
 
 `ASPNETCORE_ENVIRONMENT=Portfolio` runs the API as a self-contained public
 demo. Development and Production behave exactly as before; everything
@@ -118,10 +121,15 @@ container runs elsewhere.
   environment), so behind cloudflared the per-IP auth rate limit sees the
   real visitor and the request scheme is `https`.
 - Add the frontend's and PortfolioHub's HTTPS origins to `DEMO_CORS_ALLOWED_ORIGINS`.
-- The image targets x86 (`linux/amd64`, e.g. an EC2 t3/t3a instance):
+- The image targets x86 (`linux/amd64`):
   `.github/workflows/demo-image.yml` publishes `ghcr.io/<owner>/barbershop-demo-api`
   (`latest` plus `sha-<short>`) on every push to `main`. The package is public,
   so the server pulls it without logging in.
+- The live demo runs this way on a 1 GB AWS Lightsail instance, beside the
+  pharmacy demo's API, from the compose file and setup in PortfolioHub's
+  [`deploy/`](https://github.com/EduardoHAnacleto/PortfolioHub/tree/main/deploy)
+  (in Portuguese). There the service is named `barbershop-api`, so the tunnel
+  points at `http://barbershop-api:8080`.
 
 ## Frontend integration
 
